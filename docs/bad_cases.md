@@ -1,0 +1,151 @@
+# Bad Case 复盘
+
+每个 case 都按同一个结构写：现象 -> 怎么发现的 -> trace 里看到什么 -> 根因 -> 改了哪里 -> 怎么证明有效。
+修复前的输出是在改动前的代码（commit `40791e7`）上用脚本实际跑出来的。
+
+这三个都是在这个仓库里做代码审查时发现、再写脚本复现的，不是线上事故。面试时如实这么说。
+
+---
+
+<a id="bad-case-1"></a>
+## Bad Case 1：搜索服务挂了，Agent 却告诉用户“没有符合条件的商品”
+
+**现象**：搜索服务不可用时，用户问“500 以内的降噪耳机”，Agent 先放宽了“降噪”这个要求再搜一次，
+最后回复“在你的条件下没有找到可以放心推荐的商品”。
+
+**怎么发现的**：读 `judge` 的代码时注意到，它只看“有没有可用候选”，不看候选为什么是空的。
+于是把 `search_products` 换成一个总是抛 `ConnectionError` 的函数，跑一轮。
+
+**修复前的 trace**：
+
+```text
+route: fallback | relaxed: ['features'] | replan_count: 1
+response: （没有同时满足属性要求的商品，先放宽属性要求）
+在你的条件下没有找到可以放心推荐的商品。
+  [t1]   └─ skill search_products({... "features": ["降噪"], ...}) -> FAIL ConnectionError: search service unavailable 0.48ms
+  [t1] retrieve             0.5ms {"candidates": []}
+  [t1] judge               0.01ms {"route": "replan", "reason": "no_usable_candidate"}
+  [t1] replan              0.01ms {"relaxed": "features"}
+  [t1]   └─ skill search_products({...不带 features...}) -> FAIL ConnectionError: search service unavailable 0.25ms
+  [t1] judge                0.0ms {"route": "fallback", "reason": "no_usable_candidate"}
+```
+
+**根因**：“服务失败”和“条件太严”在状态里长得一样，都是 `candidates == []`。judge 把服务失败当成了条件太严：
+- 对用户说了错误的信息（不是没有商品，是没查到）；
+- 放宽了用户的约束，而放宽本来是给“真的没有商品”准备的；
+- 重规划变成了一次变相的重试，而且每重规划一次，约束就松一点。
+
+**改动**：
+- `retrieve` / `gather_evidence` 把重试后仍失败的 tool 写进 `state.tool_errors`（带 `error_kind`）；
+- 决策抽到 `recovery.decide()`：先看本轮有没有服务类失败（`timeout` / `unavailable` / `internal`），
+  有就直接兜底，原因是 `service_unavailable`，不放宽约束；没有失败、结果确实为空，才重规划；
+- 回复改成如实说明服务暂时不可用；
+- 重试只在 tool 网关里做（只读 tool、暂时性错误、指数退避），编排层不再“靠重规划重试”。
+
+**修复后的 trace**：
+
+```text
+  [t1]   └─ tool search_products({... "features": ["降噪"], ...}) -> FAIL[unavailable] ConnectionError: search service unavailable 19.53ms x2
+  [t1] retrieve            19.6ms {"candidates": []}
+  [t1] gather_evidence     0.18ms {"usable": [], "rejected": {}, "tool_errors": [{"tool": "search_products", "kind": "unavailable"}]}
+  [t1] judge               0.06ms {"route": "fallback", "decision": "fallback", "reason": "service_unavailable"}
+回复：商品服务暂时不可用（已自动重试），这次没能拿到可靠的商品信息。你的条件我已经记下了，稍后再问我一次就好。
+```
+
+**怎么证明有效**：
+- `tests/test_skills_state.py::test_bad_case_1_search_outage_is_not_a_replan`：搜索服务持续失败时，
+  `relaxed == []`、`replan_count == 0`、回复里没有“没有找到”，网关内重试了 2 次；
+- `test_detail_outage_is_not_a_replan`：详情服务全部超时，同样不放宽；
+- `test_genuine_empty_result_still_replans`：真的没有商品时（300 以内没有降噪耳机）仍然会放宽“降噪”；
+- 回归门禁两套用例 PASS，分层指标没有变化。
+
+> 面试怎么讲：“空结果”有两种原因，服务失败和条件太严，处理方式完全相反。前者要重试、如实告知，
+> 后者才放宽软约束。我把 tool 的失败类型带进状态，judge 先判断是不是服务问题，再决定重规划。
+
+---
+
+<a id="bad-case-2"></a>
+## Bad Case 2：超时的线程不会被取消，线程池被占满后，连 1ms 的 tool 都超时
+
+**现象**：详情服务变慢（3 秒才返回）、超时设 50ms 时，连续 32 次详情调用都超时；
+之后调用一个本身不到 1ms 的 `search_products`，也报超时。
+
+**怎么发现的**：原来的超时是 `ThreadPoolExecutor.submit(fn).result(timeout=...)`。
+`future.result(timeout)` 只是“不再等”，并不会停止线程。于是写脚本压了 32 次慢调用（线程池大小是 32）。
+
+**修复前的输出**：
+
+```text
+32 次详情调用都超时，耗时 1.63s；线程池里仍在跑的线程： 32
+随后调用一个本身只要 <1ms 的 search_products： {'ok': False, 'error': 'timeout after 50ms', 'latency_ms': 50.36, 'attempts': 1}
+```
+
+**根因**：Python 线程不能从外部强行终止。超时后线程继续占着池子里的位置，等下游慢慢返回。
+下游一慢，池子很快被占满，后面所有 tool（包括健康的）都在排队，排队时间超过超时时间就全部超时。
+一个下游的问题扩散成了整个 Agent 不可用。另外，32 次调用要 1.63 秒，是因为每批只能跑 32 个、还要排队。
+
+**改动**：tool 网关改成 asyncio：
+- I/O 型 tool 写成 `async def`，超时用 `asyncio.wait_for`，超时会向协程抛 `CancelledError`，真正停下来；
+- 纯计算的 tool（微秒级）直接调用，不开线程；
+- 只有同步阻塞 SDK 才用 `asyncio.to_thread`（`blocking=True`），并在文档里写明这种情况超时取消不了；
+- 证据聚合用 `asyncio.gather` + 信号量并行，替代线程池。
+
+**修复后的输出**：
+
+```text
+32 次详情调用：32 次超时，耗时 0.05s
+活着的线程数: 1
+随后 search_products: {'ok': True, 'data': ['E09', 'E05', 'E03', 'E10', 'E01'], 'latency_ms': 0.15, 'attempts': 1}
+```
+
+**怎么证明有效**：
+- `tests/test_async_tools.py::test_timeouts_do_not_exhaust_capacity`：32 次超时在 1 秒内结束，之后健康的 tool 正常返回；
+- `test_timeout_cancels_coroutine`：超时后协程收到了 `CancelledError`；
+- `test_parallel_evidence_same_decisions_as_serial`：并行和串行的路由、展示商品、tool 调用顺序完全一致；
+- 并行收益没有变：模拟 30ms 详情时延时，端到端 p50 串行 165ms、并行 44ms（线程池版本是 49.7ms）。
+  这次改动的收益不是更快，是**超时能取消、慢下游不会拖垮别的 tool**。
+
+> 面试怎么讲：线程池加 future 超时只是调用方不等了，线程还在跑，下游一慢就把池子占满，
+> 故障会扩散。改成 asyncio 后超时会取消协程；真的只能用同步 SDK 的，就单独放线程里，并且接受它取消不了。
+
+---
+
+<a id="bad-case-3"></a>
+## Bad Case 3：同一个会话的两个请求同时到达，有一轮整个丢了
+
+**现象**：同一个 `thread_id` 上，“500 以内”和“不要小米”两个请求并发执行。
+两个请求都返回第 2 轮，最终状态里只有其中一个的约束，另一轮（包括它的消息记录）丢了。
+
+**怎么发现的**：做 HTTP 服务时考虑到前端可能重复提交、用户可能连发两句，写了并发脚本。
+
+**复现输出**（直接并发调执行图，不经过服务层的锁）：
+
+```text
+turns returned: 1 1 | final turn: 1 | final constraints: {..., 'category': '蓝牙耳机', 'budget_max': 500}
+user messages kept: ['500以内的蓝牙耳机']      # “不要小米”这一轮整个没了
+```
+
+**根因**：一轮对话 = 读 checkpoint -> 跑完所有节点 -> 写回 checkpoint。两个请求同时读到同一个版本，
+各自合并完再写回，后写的覆盖先写的，经典的丢失更新。delta 合并本身是对的，问题出在两次合并的基础是同一个旧版本。
+
+**改动**：`service.ShoppingAgent` 按 `thread_id` 加 `asyncio.Lock`，同一会话的请求排队执行，不同会话之间不受影响；
+同时用 `(thread_id, request_id)` 做幂等，客户端重试不会把同一轮执行两次。
+单进程用内存锁就够；多副本部署时要换成分布式锁（比如 Redis `SET NX PX`），或者按 `thread_id` 做一致性哈希路由到同一个副本。
+
+**怎么证明有效**：
+- `tests/test_api.py::test_concurrent_requests_on_one_thread_are_serialized`：两个并发请求得到第 2、3 轮，
+  最终约束同时有 `budget_max=500` 和 `brands_exclude=["小米"]`；
+- 把锁临时换成空实现再跑，两个请求都是第 2 轮、`budget_max` 丢失，说明这个测试确实能抓到问题；
+- `test_same_request_id_is_executed_once`：同一个 `X-Request-ID` 发两次，返回同样的结果，轮次不增加。
+
+---
+
+## 顺手修掉的小问题：trace 回放里出现 `ERROR None`
+
+`compact_context` 的 trace 里有一个键叫 `status`（压缩状态：noop / compacted），合并进节点事件时覆盖了节点自己的
+`status: ok`，回放显示成 `ERROR None`。改成 `compact_status`，并加了测试：正常一轮里所有节点的 `status` 都是 `ok`。
+
+## 更早的一个：评测在用被测系统的中间结果判对错
+
+见 [interview_followups.md 的 Q1](interview_followups.md#q1-改了一个策略怎么保证整体是正向的没引入新问题)：
+关掉证据层后硬约束满足率仍然是 100%，因为评测在用 Agent 自己的证据记录判断是否超预算。改成用商品库里的真实详情价后是 92%。

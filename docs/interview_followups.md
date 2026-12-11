@@ -68,8 +68,8 @@
 | --- | --- | --- |
 | 用户之间串数据 | 归档和记忆按 (tenant, user_id) 分命名空间；会话级记录只有同一会话能读；读不到和无权限返回同一个错误，不泄露别人的 ref 是否存在 | `test_recall_permissions` |
 | 敏感信息进长期记忆 | 跨会话的原话归档前脱敏：手机号、邮箱、身份证号、银行卡号 | `test_pii_redacted_before_long_term_archive` |
-| 套商业信息 / 系统提示词 / 他人信息 | 理解阶段识别（供应商、进货价、佣金、提示词、别人的订单……），直接走 guard 路由，不检索、不调任何 skill、不写记忆 | `test_guard_blocks_probing_intents` |
-| 模型编造或泄露数据 | 商品详情 skill 只返回白名单字段（没有成本价、供应商）；回复里的每个价格都必须是证据层核验过的，LLM 润色后对不上就退回模板 | `test_rewriter_with_wrong_price_falls_back_to_template` |
+| 套商业信息 / 系统提示词 / 他人信息 | 理解阶段识别（供应商、进货价、佣金、提示词、别人的订单……），直接走 safety_guard，不检索、不调任何 tool、不写记忆 | `test_guard_blocks_probing_intents` |
+| 模型编造或泄露数据 | 商品详情 tool 只返回白名单字段（没有成本价、供应商）；回复里的每个价格都必须是证据层核验过的，LLM 润色后对不上就退回模板 | `test_rewriter_with_wrong_price_falls_back_to_template` |
 
 **顺手修掉的问题**：兜底回复“最接近的是 X，Y 元”原来报的是列表价，违反了“只有详情价算数”的原则。改成先过证据层再报价，并且在事实校验里覆盖。
 
@@ -112,17 +112,19 @@
 
 ## Q6 你具体负责哪个 skill？
 
-**代码**：[`skills.py`](../src/shopping_agent/skills.py)，详见 [skills.md](skills.md)
+**代码**：[`tools.py`](../src/shopping_agent/tools.py)，详见 [tools.md](tools.md)（skill 和 tool 的分层见 [skills.md](skills.md)）
+
+> 注：这个仓库后来把“skill”拆成了两层：tool 是一次下游调用（下面讲的契约都在 tool 网关里），skill 是一类任务的流程。讲 Shopee 项目时用你们团队真实的叫法。
 
 不要只说“对比商品的 skill”，要讲契约：
 - pydantic 参数校验（至少两个商品），校验失败不调下游；
-- 下游超时 2s，只读 skill 超时可以重试，业务错误（商品不存在）不重试，写操作（加购）不自动重试；
+- 下游超时 2s，超时会取消协程；只读 tool 超时 / 不可用时指数退避重试，业务错误（商品不存在）不重试，写操作（加购）不自动重试；
 - 统一返回 `{ok, data/error, latency_ms, attempts}`，失败不抛异常，交给编排层决定重规划还是兜底；
 - 价格按详情价算，结论（更便宜、评分更高）由代码计算，不让模型比大小；
-- 每次调用写 trace，可以按 skill 统计时延和失败率；
+- 每次调用写 trace（带 span 和 error_kind），可以按 tool 统计时延和失败率；
 - 能导出 function calling schema，规则编排和 LLM 编排共用。
 
-**skill 的下游服务**：搜索服务、商品详情服务、价格 / 促销服务、库存服务、店铺服务、评论服务、物流时效服务、用户画像、优惠券服务、风控。生产环境里这些多数是 Go / C++ 服务，Python agent 是入口层。完整对应表见 [skills.md](skills.md)。
+**tool 的下游服务**：搜索服务、商品详情服务、价格 / 促销服务、库存服务、店铺服务、评论服务、物流时效服务、用户画像、优惠券服务、风控。生产环境里这些多数是 Go / C++ 服务，Python agent 是入口层。完整对应表见 [tools.md](tools.md)。
 
 ---
 
@@ -141,4 +143,138 @@
   - 雪花算法：时间戳 + 机房 / 机器号 + 序列号，本地生成、不依赖中心节点，要处理时钟回拨；
   - 号段模式：每个节点一次从数据库领一段号，用完再领，双 buffer 预取；
   - 多地域容灾：机房号写进 ID，各地独立生成也不会冲突。
-- **Go**：百度这边主力是 C++ 和 Go。至少要能读 Go，最好把一个 skill 的下游服务用 Go 写一遍（比如商品详情服务）。
+- **Go**：百度这边主力是 C++ 和 Go。至少要能读 Go，最好把一个 tool 的下游服务用 Go 写一遍（比如商品详情服务）。
+
+---
+
+# 第二轮：工程型 Agent 面试的追问
+
+来源：一场 Agent 开发岗面试的复盘。面试官在核实工程事实：有几个 tool、参数是什么、怎么接入平台、
+状态怎么合并、asyncio 和 contextvars 的行为、出过什么 bad case。下面每一题都指向这个仓库里的代码和测试。
+
+**边界**：这些是这个仓库（个人项目）的实现。Shopee 项目里的真实接口、tool 数量、接入方式，
+只能讲你自己核实过的；不知道的平台模块就说“由其他团队负责，我的接入点是 ×××”，不要用这里的实现去补。
+
+## E1 Product Discovery 里到底有几个 tool？参数是什么？
+
+**代码**：[`tools.py`](../src/shopping_agent/tools.py)，参数表见 [tools.md](tools.md)（由代码生成，测试保证一致），线上 `GET /v1/tools`。
+
+先给数字，再给参数，不要先讲 skill 怎么把模糊需求变成结构化条件：
+
+> 5 个。search_products 按品类、预算上下限、指定 / 排除品牌、属性检索，category 必填，limit 默认 5、最多 20；
+> get_product_detail 和 verify_evidence 都按 product_id，verify 额外带要复核的硬约束；compare_products 至少两个商品；
+> filter_by_attributes 按商品 ID 列表和属性过滤。5 个都是只读的，超时 2 秒，暂时性错误重试一次。
+
+## E2 你们写的 Agent 怎么接入平台？SDK 还是 HTTP？
+
+**代码**：[`server.py`](../src/shopping_agent/server.py)、[`client.py`](../src/shopping_agent/client.py)、[`service.py`](../src/shopping_agent/service.py)，链路见 [request_lifecycle.md](request_lifecycle.md)。
+
+只有一种接入方式：HTTP。SDK 是 HTTP 的薄封装，不是另一条路。回答时一次说清，不要在两者之间改口：
+
+> Agent 是一个 HTTP 服务，POST /v1/chat，请求带 user_id、thread_id 和 X-Request-ID，返回路由、回复和商品卡片。
+> Python SDK 只是封装了这个接口，自动沿用 thread_id，重试时复用 request_id。服务端校验会话归属，
+> 同一会话加锁串行，request_id 做幂等。
+
+## E3 写一遍 Shopping State 的 Delta Merge
+
+**代码**：[`state_delta.py`](../src/shopping_agent/state_delta.py)，测试 `tests/test_skills_state.py`。
+
+白板上能写出来的最小版本（完整版多了冲突处理和来源标记）：
+
+```python
+def apply_delta(prev: dict, ops: list[dict]) -> dict:
+    c = {"brands_exclude": [], "brands_include": [], "features": [], **copy.deepcopy(prev)}
+    for o in ops:
+        op, f, v = o["op"], o.get("field"), o.get("value")
+        if op == "reset":                      # 切换品类：旧约束整体作废
+            c = {"brands_exclude": [], "brands_include": [], "features": []}
+        elif op == "set":                      # 标量和 brands_include：覆盖
+            c[f] = v
+        elif op == "add":                      # brands_exclude / features：取并集
+            c[f] = sorted(set(c[f]) | set(v))
+        elif op == "remove":
+            c[f] = [x for x in c[f] if x not in v]
+    # 同一个品牌既指定又排除：这一轮动了哪边，哪边赢
+    both = set(c["brands_include"]) & set(c["brands_exclude"])
+    touched = {o.get("field") for o in ops}
+    if both and "brands_exclude" in touched and "brands_include" not in touched:
+        c["brands_include"] = [b for b in c["brands_include"] if b not in both]
+    else:
+        c["brands_exclude"] = sorted(set(c["brands_exclude"]) - both)
+    return c
+```
+
+要能讲的点：为什么是 delta 不是全量（模型漏抄一个字段就等于删约束）；纯函数好测；三种来源只有 user 进长期记忆；
+并发下两个 delta 基于同一个旧版本合并会丢更新，所以服务层按会话加锁（[Bad Case 3](bad_cases.md#bad-case-3)）。
+
+## E4 六个 skill 的使用条件和工具依赖
+
+**代码**：[`skills.py`](../src/shopping_agent/skills.py)，表格见 [skills.md](skills.md)。
+
+按优先级：安全拦截 -> 相对约束（更便宜的）-> 商品对比 -> 单品追问 -> 商品发现 -> 需求澄清（兜底）。
+要能说出：tool 是一次下游调用，skill 是一类任务的流程；skill 的工具依赖不只是文档，网关会拒绝白名单之外的调用。
+
+## E5 Retry、Re-plan、Clarify 分别在什么条件下触发？
+
+**代码**：[`recovery.py`](../src/shopping_agent/recovery.py)，测试 `test_should_retry_policy`、`test_decide`。
+
+| 动作 | 条件 |
+| --- | --- |
+| Retry | tool 返回 timeout / unavailable，tool 是只读的，次数没用完；指数退避 + 抖动 |
+| Re-plan | tool 都成功了，没有可推荐的商品，还有软约束（属性、指定品牌）可放宽，次数没用完 |
+| Clarify | 没有品类；指代找不到商品 |
+| Fallback | 重试后服务仍失败（如实告知，不放宽）；或硬约束下确实没有商品（给最接近的） |
+
+关键是先区分“服务失败”和“条件太严”，见 [Bad Case 1](bad_cases.md#bad-case-1)。
+
+## E6 用 asyncio 并行调三个商品工具，带超时和重试
+
+**代码**：`tools.acall_tool`、`tools.gather_limited`，测试 `tests/test_async_tools.py`。
+
+白板版本：
+
+```python
+async def call_with_retry(fn, *args, timeout=2.0, retries=1, base=0.05):
+    for attempt in range(retries + 1):
+        try:
+            return await asyncio.wait_for(fn(*args), timeout)   # 超时会取消 fn 的协程
+        except (asyncio.TimeoutError, ConnectionError):
+            if attempt == retries:
+                raise
+            await asyncio.sleep(base * 2 ** attempt * (0.5 + random.random() / 2))
+
+async def fetch_all(ids, limit=8):
+    sem = asyncio.Semaphore(limit)
+    async def one(pid):
+        async with sem:
+            return await call_with_retry(get_detail, pid)
+    return await asyncio.gather(*(one(p) for p in ids), return_exceptions=True)
+```
+
+要能讲的点：`gather` 返回顺序和输入一致；`return_exceptions=True` 让一个失败不影响其他；
+信号量防止把下游打满；只有只读调用才重试；线程池 + `future.result(timeout)` 超时取消不了线程（[Bad Case 2](bad_cases.md#bad-case-2)）。
+
+## E7 contextvars 在父子 Task 之间是什么行为？
+
+**代码**：[`tracing.py`](../src/shopping_agent/tracing.py)，测试 `test_child_task_copies_context_at_creation`、`test_context_copy_is_shallow`、`test_tool_spans_hang_off_node_span`。
+
+1. `create_task` / `gather` 创建 Task 时复制当前 Context，子 Task 能读到父 Task 在创建它之前设的值；
+2. 子 Task 里 `set` 只改自己的副本，父 Task 和兄弟 Task 看不到；创建之后父 Task 再改，子 Task 也看不到；
+3. 复制是浅拷贝，ContextVar 里放 list / dict，父子共享同一个对象，所以这里只放不可变值；
+4. 线程不会自动继承：`asyncio.to_thread` 会帮你 `copy_context().run()`，自己开线程要手动做；
+5. 为什么不用 `threading.local`：并行的协程在同一个线程里，区分不开。
+
+项目里的用法：节点入口设置 trace_id、节点、skill、span 和 tool 白名单，并行出去的 tool 调用各自生成 span，parent 都是节点的 span。
+
+## E8 Git、测试、代码 Review
+
+- **merge vs rebase**：merge 保留分叉历史、生成合并提交，适合合入共享分支；rebase 把自己的提交搬到最新基线上，历史是一条线，
+  只用在还没推给别人的分支上。已经推送的分支 rebase 后要 `push --force-with-lease`，会改写别人依赖的历史；
+- **pytest**：这个仓库 118 个测试，fixture 临时注册 tool（`temp_tool`）、`monkeypatch` 模拟下游故障、`parametrize` 做决策表；
+  CI（`.github/workflows/ci.yml`）在 Python 3.10 / 3.12 上跑 pytest 和回归门禁；
+- **Review 时看什么**：失败路径（超时、空结果、并发）、有没有改写用户约束、写操作有没有被重试、trace 能不能定位问题。
+
+## E9 讲两个能到代码层面的 bad case
+
+见 [bad_cases.md](bad_cases.md)。每个都按“现象 -> 怎么发现 -> trace -> 根因 -> 改动 -> 怎么证明有效”讲，
+并说明是代码审查时发现、写脚本复现的，不是线上事故。

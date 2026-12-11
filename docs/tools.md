@@ -1,0 +1,88 @@
+# Tools：Product Discovery 的 5 个 tool
+
+代码：[`tools.py`](../src/shopping_agent/tools.py)。tool 是原子能力，一次调用对应一次下游请求；
+什么时候调哪个 tool 由上一层的 skill 决定，见 [skills.md](skills.md)。
+
+面试被问“Product Discovery 里到底有几个 tool，参数是什么”，答案就是下面这张表：**5 个**。
+线上可以用 `GET /v1/tools` 拿到同样内容的 function calling schema。
+
+## 参数
+
+下表由 `python -m shopping_agent.tools` 生成，`tests/test_docs.py` 检查它和代码一致。
+
+<!-- tools-table:start -->
+| tool | 参数 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- | --- |
+| `search_products` | `category` | str | 是 | 品类，如“蓝牙耳机” |
+|  | `budget_min` | int \| null | 否 | 预算下限（元） |
+|  | `budget_max` | int \| null | 否 | 预算上限（元），按列表价粗筛 |
+|  | `brands_include` | list[str] | 否 | 只看这些品牌 |
+|  | `brands_exclude` | list[str] | 否 | 不看这些品牌 |
+|  | `features` | list[str] | 否 | 必须具备的属性，如“降噪” |
+|  | `limit` | int | 否 | 返回的候选数（≥1，≤20，默认 5） |
+| `filter_by_attributes` | `product_ids` | list[str] | 是 | 待筛选的商品 ID |
+|  | `features` | list[str] | 是 | 必须同时具备的属性 |
+| `get_product_detail` | `product_id` | str | 是 | 商品 ID |
+| `verify_evidence` | `product_id` | str | 是 | 商品 ID |
+|  | `constraints` | dict | 否 | 要复核的硬约束（品类、预算、品牌） |
+| `compare_products` | `product_ids` | list[str] | 是 | 要对比的商品 ID（至少 2 个） |
+<!-- tools-table:end -->
+
+## 返回值、下游、失败方式
+
+| tool | 返回 `data` | 下游服务 | 只读 / 可重试 | 常见失败 |
+| --- | --- | --- | --- | --- |
+| `search_products` | 按相关度排序的商品 ID 列表 | 商品搜索服务（倒排 / 向量召回 + 排序） | 是 | 缺 `category` -> `invalid_args`；服务不可用 -> `unavailable` |
+| `filter_by_attributes` | 具备全部属性的商品 ID | SKU / 属性服务 | 是 | — |
+| `get_product_detail` | 商品详情：价格、详情价、库存、商家、评分、属性、更新时间 | 商品详情服务（PDP），异步 RPC | 是 | 商品不存在 -> `not_found`（不重试）；超时 -> `timeout`（重试） |
+| `verify_evidence` | 证据记录：`verified_price`、`in_stock`、`issues`、`coverage`、`confidence`、`violations`、`usable` | 价格 / 库存 / 店铺服务 | 是 | 商品不存在 -> `not_found` |
+| `compare_products` | 每个商品的详情价、评分、库存、证据问题 + `cheapest` / `best_rated` | 详情 + 证据 | 是 | 少于 2 个商品 -> `invalid_args`，不调下游 |
+
+5 个都是只读的。加购、下单这类写操作如果加进来，要注册成 `idempotent=False`，网关就不会自动重试。
+
+## 统一契约（`acall_tool`）
+
+| 环节 | 做法 | 为什么 |
+| --- | --- | --- |
+| 权限 | 当前 skill 没声明的 tool 直接拒绝，`error_kind=forbidden`，不调下游 | 编排出错时不会乱调下游；skill 的工具依赖不只是文档 |
+| 参数 | pydantic 校验，失败返回 `invalid_args`，`attempts=0` | 模型生成的参数不可信；参数错了重试也没用 |
+| 超时 | 异步 tool 用 `asyncio.wait_for`，默认 2s，超时会**取消**协程 | 线程池版本超时后线程还在跑，会把池子占满（[Bad Case 2](bad_cases.md#bad-case-2)） |
+| 重试 | 只有 `timeout` / `unavailable`、只有只读 tool 才重试；指数退避 + 抖动 | 业务错误和代码 bug 重试结果一样；写操作超时不代表没执行 |
+| 并发 | `gather_limited`：`asyncio.gather` + 信号量，默认最多 8 个同时在跑 | 候选多时不一次把下游打满 |
+| 返回 | `{ok, data / error, error_kind, latency_ms, attempts, event}`，失败不抛异常 | 编排层（`recovery.decide`）统一决定重规划、追问还是兜底 |
+| 观测 | 每次调用一个 span，`parent_span` 是当前节点的 span；`trace_id`、轮次、节点、skill 从 contextvars 读 | 并行调用也能还原调用树；不用层层传参 |
+| 暴露给模型 | `Tool.schema()` 导出 function calling 格式 | 规则编排和 LLM 编排用同一套 tool |
+
+`error_kind` 的完整列表和重试规则在 [`recovery.py`](../src/shopping_agent/recovery.py)：
+
+| error_kind | 含义 | 重试 | 编排层怎么处理 |
+| --- | --- | --- | --- |
+| `invalid_args` | 参数不合法 | 否 | LLM 编排时把错误回传给模型改参数 |
+| `not_found` | 商品不存在 | 否 | 对比 / 追问 -> 兜底“没找到这个商品” |
+| `timeout` | 下游超时 | 是（只读） | 重试后仍失败 -> 按服务故障兜底，不放宽约束 |
+| `unavailable` | 连接失败、限流、5xx | 是（只读） | 同上 |
+| `forbidden` | skill 没声明这个 tool | 否 | 编排 bug，看 trace |
+| `unknown_tool` | 没注册的 tool | 否 | 编排 bug |
+| `internal` | 其他异常 | 否 | 按服务故障兜底 |
+
+## 同步和异步
+
+- `get_product_detail` 是 `async def`：模拟 RPC，用 `await asyncio.sleep` 模拟时延，可以被超时取消；
+- 其他 4 个是纯计算，微秒级，网关直接调用，不开线程；
+- 如果接入的下游只有同步 SDK（有阻塞 I/O），注册时设 `blocking=True`，网关用 `asyncio.to_thread` 跑。
+  这种情况下超时只是“不再等”，线程本身停不下来，所以下游客户端优先选异步的。
+
+`call_tool()` 是同步包装，给 CLI 和脚本用：当前线程没有事件循环就 `asyncio.run`；
+已经在事件循环里就开一个新线程跑，并用 `copy_context()` 把 trace_id 等上下文带过去（`tracing.run_sync`）。
+
+## 迁移到地图场景
+
+同一套契约可以直接套用：
+
+| 导购 tool | 地图对应 | 下游服务 |
+| --- | --- | --- |
+| `search_products` | POI 检索 | 地点检索、周边检索 |
+| `get_product_detail` | POI 详情 | 详情、营业状态、评论 |
+| `verify_evidence` | 实时性校验 | 实时营业状态、排队、路况 |
+| `compare_products` | 方案对比 | 路线规划（驾车 / 公交 / 步行）、ETA |
+| — | 位置理解 | 地理编码 / 逆地理编码、绑路 |

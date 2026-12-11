@@ -15,7 +15,11 @@
 | 玩具数据说明不了效果 | 接入 ShoppingBench 的 250 万商品沙箱和 750 条标注任务，输出官方格式 rollout |
 | 证据不足时模型直接给推荐 | 证据层统一校验价格、库存、商家、时效；不可用或低置信度的商品不推荐或带提示推荐 |
 | 检索为空时只会重复调用工具 | 重规划：按顺序放宽软约束；硬约束从不自动放宽，没有结果就兜底并给出最接近的选项 |
-| 出了 bad case 不知道错在哪 | 每个节点、每次 skill 调用都写 trace，支持回放和错误归因 |
+| 服务故障被当成“没有符合条件的商品” | tool 失败带上 `error_kind` 进状态；先判断是不是服务失败（重试后如实告知），再判断是不是条件太严（才重规划） |
+| 下游慢拖垮整条链路 | asyncio 并行拉详情 + 信号量限流；超时真正取消协程；只读 tool 指数退避重试，写操作不重试 |
+| 多轮约束合并靠模型“抄一遍” | State Delta Merge：解析器只输出本轮变化，合并规则是确定的纯函数，冲突以新为准并告知用户 |
+| 平台怎么接入 | HTTP API（FastAPI）+ Python SDK；会话归属校验、同一会话串行、`X-Request-ID` 幂等和链路追踪 |
+| 出了 bad case 不知道错在哪 | 每个节点、每次 tool 调用都写 trace（span / parent_span / trace_id），支持按请求回放和错误归因；复盘见 [docs/bad_cases.md](docs/bad_cases.md) |
 | 改了策略不知道有没有引入新问题 | 回归门禁：分层指标 + 失败阶段分布和基线逐项对比；消融表量化每个模块的贡献 |
 | 用户隐私、套话、模型编造 | 记忆按用户隔离并脱敏；套话意图直接拦截；回复里的价格必须和证据层一致 |
 
@@ -23,21 +27,24 @@
 
 ```mermaid
 flowchart LR
-    Q[用户查询] --> U[understand<br/>意图识别 / 约束抽取 / 指代消解]
-    U -->|search| R[retrieve<br/>search_products]
-    U -->|compare / detail| E
-    U -->|clarify| J
-    R --> E[gather_evidence<br/>get_product_detail + verify_evidence]
+    H[HTTP /v1/chat<br/>会话归属 / 加锁 / 幂等] --> U
+    U[understand<br/>解析 / delta 合并 / 指代消解<br/>选 skill] -->|product_discovery<br/>budget_refine| R[retrieve<br/>search_products]
+    U -->|product_compare<br/>product_detail| E
+    U -->|clarify_need<br/>safety_guard| J
+    R --> E[gather_evidence<br/>asyncio 并行<br/>get_product_detail + verify_evidence]
     E --> J{judge<br/>置信度判断}
     J -->|replan| P[replan<br/>放宽一个软约束]
     P --> R
-    J -->|recommend / caveat / compare / detail / clarify / fallback| S[respond]
+    J -->|recommend / caveat / compare / detail<br/>clarify / guard / fallback| S[respond]
     S --> M[update_memory<br/>L0 原话 / L1 事实 / L2 场景 / L3 画像]
     M --> C[compact_context<br/>按 token 预算压缩历史]
     C --> END((结束))
 ```
 
-- **编排**：LangGraph `StateGraph`。每个节点只读写 `AgentState`，由 `harness.guarded()` 统一计时、记录 trace、兜底异常。
+- **接入**：HTTP API（`server.py`），Python SDK（`client.py`）是它的薄封装。一个请求的完整链路见 [docs/request_lifecycle.md](docs/request_lifecycle.md)。
+- **编排**：LangGraph `StateGraph`。每个节点只读写 `AgentState`，由 `harness.guarded()` 统一计时、记录 trace、兜底异常；节点同时有同步和异步入口（`invoke` / `ainvoke`）。
+- **Skill / Tool 两层**：6 个 skill 声明使用条件、工具依赖和入口节点（[docs/skills.md](docs/skills.md)）；5 个 tool 是原子能力，统一经过网关做权限、校验、超时、重试和 trace（[docs/tools.md](docs/tools.md)）。
+- **决策**：`recovery.decide()` 区分 Retry / Re-plan / Clarify / Fallback，判断依据见 [docs/design.md](docs/design.md#2-skill-选择与路由)。
 - **会话记忆**：LangGraph checkpointer，按 `thread_id` 保存整个状态。配置了 `REDIS_URL` 就用 `RedisSaver`，否则用内存。对话历史超过 token 预算时由 `compact_context` 压缩，详见 [docs/context_compression.md](docs/context_compression.md)。
 - **长期记忆**：LangGraph Store，按 `user_id` 分 L0–L3 四层保存。L1 事实只从“本轮约束变化”里抽取，带作用范围（本次会话 / 长期）、确认次数和原话出处；L3 画像由 L1 聚合，新会话第一次出现某个品类时用它预填约束，并告诉用户“沿用了之前的偏好”。详见 [docs/long_term_memory.md](docs/long_term_memory.md)。
 
@@ -45,10 +52,15 @@ flowchart LR
 
 | 模块 | 职责 |
 | --- | --- |
-| [`harness.py`](src/shopping_agent/harness.py) | 受控执行链、路由决策、重规划、异常兜底、trace 记录 |
-| [`understanding.py`](src/shopping_agent/understanding.py) | 规则版意图识别与约束抽取；跨轮约束合并（品类切换重置、排除品牌取并集、指定品牌覆盖） |
+| [`harness.py`](src/shopping_agent/harness.py) | 受控执行链、skill 路由、重规划、异常兜底、trace 记录；节点同步 / 异步双入口 |
+| [`skills.py`](src/shopping_agent/skills.py) | 6 个 skill：使用条件、工具依赖（执行时强制）、入口节点；`select_skill` 按优先级选择 |
+| [`tools.py`](src/shopping_agent/tools.py) | 5 个 Product Discovery tool + 调用网关：skill 白名单、pydantic 校验、`asyncio.wait_for` 超时、只读才重试（指数退避 + 抖动）、`gather_limited` 并行限流、span；可导出 function calling schema |
+| [`state_delta.py`](src/shopping_agent/state_delta.py) | Shopping State Delta Merge：`set / unset / add / remove / reset`，三种来源，冲突以新为准 |
+| [`recovery.py`](src/shopping_agent/recovery.py) | 失败分类（`error_kind`）、tool 层重试判断、`decide()`：Retry / Re-plan / Clarify / Fallback |
+| [`tracing.py`](src/shopping_agent/tracing.py) | contextvars：trace_id、轮次、节点、skill、span、tool 白名单；`run_sync` |
+| [`service.py`](src/shopping_agent/service.py) / [`server.py`](src/shopping_agent/server.py) / [`client.py`](src/shopping_agent/client.py) | 服务层（会话归属、同一会话串行、幂等、响应契约）/ FastAPI / Python SDK |
+| [`understanding.py`](src/shopping_agent/understanding.py) | 规则版意图识别与约束抽取；约束 diff |
 | [`llm.py`](src/shopping_agent/llm.py) | LLM 版解析器（OpenAI 兼容接口）：JSON 输出 + pydantic 校验 + 失败重试，仍失败则回退到规则；`HybridParser` 规则优先、搞不定才调 LLM；LLM 摘要器 |
-| [`skills.py`](src/shopping_agent/skills.py) | 5 个 skill：`search_products`、`filter_by_attributes`、`get_product_detail`、`verify_evidence`、`compare_products`。统一注册、参数校验、超时和重试（只读 skill 才重试）、耗时统计，可导出 function calling schema。契约和下游服务见 [docs/skills.md](docs/skills.md) |
 | [`privacy.py`](src/shopping_agent/privacy.py) | 长期记忆写入前脱敏；套话类意图（供应商、进货价、提示词、他人信息）识别 |
 | [`retrieval.py`](src/shopping_agent/retrieval.py) | 硬约束过滤 + 相关度排序 + 收缩候选池 |
 | [`evidence.py`](src/shopping_agent/evidence.py) | 证据聚合：详情页价格、库存、商家评分、信息时效；冲突 / 缺失 / 过期检测；按详情页价格复核硬约束；置信度 |
@@ -72,6 +84,26 @@ pip install -e ".[dev]"
 pytest
 python -m shopping_agent.cli --trace
 ```
+
+### 以 HTTP 服务运行
+
+```bash
+pip install -e ".[api]"
+python -m shopping_agent.server --port 8000
+curl -s localhost:8000/v1/chat -H 'content-type: application/json' \
+     -d '{"user_id": "u1", "query": "500以内的蓝牙耳机，不要小米"}'
+```
+
+```python
+from shopping_agent.client import ShoppingAgentClient
+
+with ShoppingAgentClient("http://localhost:8000", user_id="u1") as c:
+    r = c.chat("500以内的蓝牙耳机，不要小米")      # 开新会话
+    r = c.chat("第一个和第三个对比一下")            # 自动沿用 thread_id
+    print(r.skill, r.route, [(p.title, p.price) for p in r.products])
+```
+
+接口：`POST /v1/chat`（`?debug=true` 返回本轮 trace）、`GET /v1/threads/{id}?user_id=`、`GET /v1/tools`、`GET /v1/skills`、`GET /healthz`。
 
 对话里输入 `/memory` 查看长期记忆（每条事实的作用范围、确认次数、出处），`/state` 查看约束和上下文压缩情况。
 
@@ -133,9 +165,10 @@ python eval/run_context_eval.py --turns 10 20                # 长对话：固�
 python eval/regression.py                                    # 回归门禁：退步时退出码 1
 python eval/run_ablation.py                                  # 消融表
 python eval/run_perf.py --latency-ms 30                      # 证据聚合并行化（模拟下游时延）
+python -m shopping_agent.tools                               # 重新生成 docs/tools.md 的参数表
 ```
 
-消融（基础用例）：去掉证据层后端到端从 100% 掉到 60%，硬约束满足率掉到 92%；去掉结构化状态后跨轮记忆召回只剩 53%。并行拉取商品详情后，在模拟 30ms 的详情服务时延下，端到端 p50 从 164.9ms 降到 49.7ms，决策结果不变。完整的表和解读见 [docs/interview_followups.md](docs/interview_followups.md)。
+消融（基础用例）：去掉证据层后端到端从 100% 掉到 60%，硬约束满足率掉到 92%；去掉结构化状态后跨轮记忆召回只剩 53%。用 asyncio 并行拉取商品详情后，在模拟 30ms 的详情服务时延下，端到端 p50 从 165ms 降到 44ms，决策结果不变。完整的表和解读见 [docs/interview_followups.md](docs/interview_followups.md)。
 
 指标分层设计，每一层回答一个问题：
 
@@ -144,7 +177,7 @@ python eval/run_perf.py --latency-ms 30                      # 证据聚合并�
 | 检索 | `retrieval_recall` | 该找到的商品进候选池了吗 |
 | 理解 | `constraint_extraction` | 这一句话的约束抽对了吗 |
 | 记忆 | `memory_recall` | 之前说过的约束，后面还在吗 |
-| 工具 | `tool_call_accuracy` | 该调的 skill 调了吗，有没有失败 |
+| 工具 | `tool_call_accuracy` | 该调的 tool 调了吗，有没有失败 |
 | 决策 | `route_accuracy`、`replan_accuracy` | 推荐 / 对比 / 追问 / 兜底选对了吗，放宽的约束对吗 |
 | 结果 | `hard_constraint_satisfaction` | 推荐出来的商品真的满足硬约束吗（按详情页价格算） |
 | 端到端 | `pass@1`、`pass^k` | 整段对话成功了吗；多跑几次是不是每次都成功 |
@@ -171,7 +204,11 @@ python eval/run_perf.py --latency-ms 30                      # 证据聚合并�
 - **在 ShoppingBench 上换检索策略而不放宽约束**：它按属性逐项打分，放宽一个属性就丢分。
 - **“更便宜的”是相对约束**：以用户指代的商品（没有就用上一轮首推）的详情价为锚点，收紧预算上限。
 - **长期偏好按品类存**：不喜欢小米耳机，不代表不看小米手机。
-- **失败不抛异常**：skill 统一返回 `{"ok", "data"/"error"}`；节点异常由 harness 接住，走安全路径并记录 trace。
+- **失败不抛异常**：tool 统一返回 `{"ok", "data"/"error", "error_kind"}`；节点异常由 harness 接住，走安全路径并记录 trace。
+- **空结果先问为什么空**：服务失败（重试后如实告知）和条件太严（放宽软约束）处理方式相反，不能都当成“没有商品”。
+- **超时要能取消**：I/O 型 tool 用 `async def` + `asyncio.wait_for`；线程池超时只是不再等，慢下游会占满池子拖垮别的 tool。
+- **约束只按 delta 改**：解析器不输出全量约束，合并规则在代码里；画像预填、“更便宜的”也走同一个 `apply_delta`，但不算用户原话。
+- **同一会话串行**：一轮对话是“读 checkpoint -> 执行 -> 写回”，并发执行会丢掉一整轮，服务层按 `thread_id` 加锁。
 - **评测不用被测系统的中间结果判对错**：硬约束按商品库里的真实详情价和库存判断。之前用的是 Agent 自己的证据记录，关掉证据层后评测也跟着信列表价，硬约束满足率虚高到 100%。
 - **模型只负责措辞，事实由证据层决定**：接 LLM 润色回复时，回复里的每个价格都要和证据一致，对不上就退回模板。
 
@@ -185,7 +222,9 @@ python eval/run_perf.py --latency-ms 30                      # 证据聚合并�
 - [x] 回归门禁、消融表、窗口 token 统计、证据聚合并行化
 - [x] 隐私与安全：记忆脱敏、套话拦截、回复事实一致性校验
 - [ ] 在 ShoppingBench 上跑出 product / voucher 的第一批 ASR，按失败归因挑 2～3 类修，做消融表
-- [ ] 回归门禁接 CI（GitHub Actions），每个 PR 自动跑
+- [x] 回归门禁接 CI（GitHub Actions），每个 PR 自动跑 pytest + 回归门禁（Python 3.10 / 3.12）
+- [x] Skill / Tool 分层、Delta Merge、Retry / Re-plan / Clarify 决策、asyncio 并行与超时取消、HTTP API + SDK
+- [ ] 多副本部署：会话锁换成 Redis 分布式锁，会话归属和幂等缓存放进 Redis
 - [ ] 属性同义改写（“crimson” vs “red”）的核验
 - [ ] 记忆加时间衰减；一次性需求改由 LLM 判断作用范围
 - [ ] 用户画像和归档目前存在内存 Store，可以换成 Redis / Postgres Store
@@ -198,12 +237,15 @@ python eval/run_perf.py --latency-ms 30                      # 证据聚合并�
 src/shopping_agent/   核心代码
 data/products.json    模拟商品库（39 个商品，含价格冲突、缺货、信息过期、字段缺失等情况）
 eval/                 评测用例与脚本
-tests/                单元测试与端到端测试（含 ShoppingBench 离线夹具）
+tests/                单元测试、端到端测试、API 测试（含 ShoppingBench 离线夹具）
 docs/design.md        设计说明
 docs/context_compression.md   上下文压缩
 docs/long_term_memory.md      L0–L3 长期记忆
 docs/shoppingbench.md         ShoppingBench 接入与评测
-docs/skills.md                skill 契约和下游服务
+docs/request_lifecycle.md     一个请求从 HTTP 入口到商品卡片的完整链路
+docs/tools.md                 5 个 tool 的参数、返回值、失败方式、调用契约
+docs/skills.md                6 个 skill 的使用条件和工具依赖
+docs/bad_cases.md             Bad Case 复盘（trace、根因、改动、验证）
 docs/interview_followups.md   面试追问与对应的工程改进
 ```
 
