@@ -84,7 +84,7 @@
 
 ## Q5 Token 怎么省？效率怎么优化？
 
-**代码**：`llm.HybridParser`、`harness.gather_evidence`（并行）、[`eval/run_perf.py`](../eval/run_perf.py)
+**代码**：`llm.HybridParser`、`loop.AgentRuntime._execute`（一步里的工具调用并行）、[`eval/run_perf.py`](../eval/run_perf.py)
 
 **规则优先、搞不定才调 LLM**：
 
@@ -106,7 +106,7 @@
 
 其他可以讲的：上下文压缩（Q3）、超长工具结果卸载、系统指令和工具定义放在 prompt 前面以便命中 prompt cache、用 trace 数据把意图识别蒸馏到小模型。
 
-> 回答思路：先按节点看时延和 token，再决定优化哪一段。证据聚合是串行 RPC，改成并行后时延约等于最慢的一次；意图识别用规则兜住绝大多数句子，只有口语化的句子才调大模型。
+> 回答思路：先按步骤和工具看时延和 token，再决定优化哪一段。证据聚合是串行 RPC，改成并行后时延约等于最慢的一次；意图识别用规则兜住绝大多数句子，只有口语化的句子才调大模型。
 
 ---
 
@@ -264,7 +264,7 @@ async def fetch_all(ids, limit=8):
 4. 线程不会自动继承：`asyncio.to_thread` 会帮你 `copy_context().run()`，自己开线程要手动做；
 5. 为什么不用 `threading.local`：并行的协程在同一个线程里，区分不开。
 
-项目里的用法：节点入口设置 trace_id、节点、skill、span 和 tool 白名单，并行出去的 tool 调用各自生成 span，parent 都是节点的 span。
+项目里的用法：主循环每一步设置步骤名、skill、span 和 tool 白名单，当前会话也放在 contextvar 里；并行出去的 tool 调用各自生成 span，parent 都是这一步的 span。
 
 ## E8 Git、测试、代码 Review
 
@@ -284,4 +284,16 @@ async def fetch_all(ids, limit=8):
 见 [pi_reference.md](pi_reference.md) 和 README 的“参考”。三个：ShoppingBench（评测环境）、TencentDB Agent Memory（分层记忆）、
 pi（事件流、tool 钩子、执行模式、content / details、会话树）。要能说清每个**借了什么、没借什么、为什么没借**，
 比如没借 pi “只给模型 bash”的思路，因为导购的能力在有 schema、能校验、有权限的业务 tool 里。
+
+## E11 为什么从 LangGraph 换成 pi / Claude Code 式主循环？代价是什么？
+
+见 [architecture.md](architecture.md)。要点：
+
+- **执行图**：顺序写死在边上，确定、好测，但每加一类任务都要改图，模型只能在节点里填空；
+- **主循环**：模型每一步决定调哪些工具，加一类任务就是加一个 SKILL.md 和几个工具；确定性的保证挪到钩子
+  （PreToolUse 限制工具、补回硬约束；Stop 检查价格）和 `show_products`（重新核验）里；
+- **怎么证明没改坏**：默认用规则策略驱动主循环，它产出的工具序列和原来的图一一对应，回归门禁所有分层指标、失败阶段分布完全相同；
+- **代价**：跨轮携带的窗口从 302 涨到 749 tokens（系统提示 + skill 列表，固定前缀可以命中 prompt cache）；
+  大模型驱动时商品发现一轮约 6 次模型调用。缓解：工具结果给模型简短的 content、同一步并行、一轮结束清理工具历史；
+- **意外收获**：没有执行图框架的开销，规则策略下端到端 p50 从 17.5ms 降到 1.9ms。
 

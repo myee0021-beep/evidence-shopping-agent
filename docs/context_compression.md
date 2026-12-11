@@ -1,6 +1,6 @@
 # 上下文压缩
 
-代码：[`context.py`](../src/shopping_agent/context.py)、[`archive.py`](../src/shopping_agent/archive.py)，接入点是 harness 的 `compact_context` 节点。
+代码：[`context.py`](../src/shopping_agent/context.py)、[`archive.py`](../src/shopping_agent/archive.py)，接入点是主循环每轮结束后的 `AgentRuntime._compact`（先清理这一轮的工具历史，再按预算压缩）。
 
 ## 为什么不用“固定保留最近 5 轮”
 
@@ -66,7 +66,7 @@
 python eval/run_context_eval.py --turns 10 20 --budget 2000
 ```
 
-对话由真实 harness 跑出来，每轮插入一条工具结果（商品详情 JSON），模拟一个把工具结果放进上下文的 LLM Agent：
+对话由真实的主循环跑出来，每轮插入一条工具结果（商品详情 JSON），模拟一个把工具结果放进上下文的 LLM Agent：
 
 | 策略 | 最后一轮约束仍在窗口 | 平均窗口 tokens | 最大窗口 tokens | 超预算轮数 |
 | --- | --- | --- | --- | --- |
@@ -77,12 +77,13 @@ python eval/run_context_eval.py --turns 10 20 --budget 2000
 
 ## 和主链路的关系
 
-当前的 `respond` 是模板生成，规则解析器也不读历史，所以压缩主要服务于：
+主循环每一步发给模型的是 `pinned_state()`（系统提示 + skill 列表 + 购物状态，不参与压缩）+ `messages`。压缩服务于：
 
-1. `LLMParser`：设置了 `LLM_API_KEY` 时，它会收到压缩后的窗口（`wants_history = True`），用来理解“刚才那个”这类依赖历史的说法；
-2. 后续接 LLM 生成回复时，窗口组装直接用 `pinned_state() + messages`。
+1. 大模型驱动主循环（`AGENT_MODEL=llm`）：每一步都带着对话历史，压缩直接决定 token 成本；
+2. `LLMParser`：规则策略里设置了 `LLM_API_KEY` 时，它会收到压缩后的窗口（`wants_history = True`），用来理解“刚才那个”这类依赖历史的说法。
 
-`messages` 的 reducer 换成了 `add_or_replace`：普通更新照常追加；压缩节点返回 `ReplaceMessages` 时整体替换。checkpointer（Redis）里存的就是压缩后的版本。
+每轮结束先做一次“工具结果清理”（参考 Claude Code）：这一轮的工具调用和结果归档到 L0，移出对话历史，只留用户原话和最终回复；
+然后才按 token 预算判断要不要压缩。会话快照（`store.SessionStore`）里存的就是清理、压缩之后的版本。
 
 ## 面试怎么讲
 

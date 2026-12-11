@@ -9,7 +9,7 @@
 | 问题 | 本项目的做法 |
 | --- | --- |
 | 复杂购物需求难以用关键词表达 | 意图识别 + 约束抽取，把品类、预算、品牌、属性转成结构化条件 |
-| 多轮对话中用户约束和候选商品丢失 | 结构化工作状态 + 会话记忆（Redis checkpointer）；约束和展示快照每轮固定注入，不参与上下文压缩 |
+| 多轮对话中用户约束和候选商品丢失 | 结构化工作状态 + 每轮会话快照；约束和展示快照每轮固定注入，不参与上下文压缩 |
 | 长对话撑爆上下文 / 固定保留 N 轮丢约束 | 按 token 预算压缩：安全切分（不拆工具调用）、先归档再增量摘要、`recall_context` 按需取回 |
 | 一次性需求污染用户画像、画像说不清来源 | L0–L3 分层长期记忆：事实带作用范围、确认次数和原话出处，覆盖而不删除 |
 | 玩具数据说明不了效果 | 接入 ShoppingBench 的 250 万商品沙箱和 750 条标注任务，输出官方格式 rollout |
@@ -19,65 +19,74 @@
 | 下游慢拖垮整条链路 | asyncio 并行拉详情 + 信号量限流；超时真正取消协程；只读 tool 指数退避重试，写操作不重试 |
 | 多轮约束合并靠模型“抄一遍” | State Delta Merge：解析器只输出本轮变化，合并规则是确定的纯函数，冲突以新为准并告知用户 |
 | 平台怎么接入 | HTTP API（FastAPI）+ Python SDK；会话归属校验、同一会话串行、`X-Request-ID` 幂等和链路追踪 |
-| 用户干等整轮结束 | 参考 pi 的事件模型，`/v1/chat/stream` 用 SSE 实时推节点和 tool 事件 |
+| 用户干等整轮结束 | 参考 pi 的事件模型，`/v1/chat/stream` 用 SSE 实时推主循环每一步和每次工具调用 |
 | 想回到之前那批推荐继续聊 | 参考 pi 的会话树：每轮一条带 `id` / `parent_id` 的 JSONL 记录，可以从第 N 轮分叉出新会话，也能导出成轨迹数据 |
-| 出了 bad case 不知道错在哪 | 每个节点、每次 tool 调用都写 trace（span / parent_span / trace_id），支持按请求回放和错误归因；复盘见 [docs/bad_cases.md](docs/bad_cases.md) |
+| 出了 bad case 不知道错在哪 | 主循环每一步、每次 tool 调用都写 trace（span / parent_span / trace_id），支持按请求回放和错误归因；复盘见 [docs/bad_cases.md](docs/bad_cases.md) |
 | 改了策略不知道有没有引入新问题 | 回归门禁：分层指标 + 失败阶段分布和基线逐项对比；消融表量化每个模块的贡献 |
 | 用户隐私、套话、模型编造 | 记忆按用户隔离并脱敏；套话意图直接拦截；回复里的价格必须和证据层一致 |
 
 ## 架构
 
+编排参考 [pi](https://github.com/badlogic/pi-mono) 和 Claude Code：一个单线程主循环，模型每一步决定调哪些工具，
+结果追加进对话，没有工具调用就结束这一轮。确定性的保证不靠模型自觉，靠钩子和 `show_products`。详见 [docs/architecture.md](docs/architecture.md)。
+
 ```mermaid
-flowchart LR
-    H[HTTP /v1/chat<br/>会话归属 / 加锁 / 幂等] --> U
-    U[understand<br/>解析 / delta 合并 / 指代消解<br/>选 skill] -->|product_discovery<br/>budget_refine| R[retrieve<br/>search_products]
-    U -->|product_compare<br/>product_detail| E
-    U -->|clarify_need<br/>safety_guard| J
-    R --> E[gather_evidence<br/>asyncio 并行<br/>get_product_detail + verify_evidence]
-    E --> J{judge<br/>置信度判断}
-    J -->|replan| P[replan<br/>放宽一个软约束]
-    P --> R
-    J -->|recommend / caveat / compare / detail<br/>clarify / guard / fallback| S[respond]
-    S --> M[update_memory<br/>L0 原话 / L1 事实 / L2 场景 / L3 画像]
-    M --> C[compact_context<br/>按 token 预算压缩历史]
-    C --> END((结束))
+flowchart TB
+    H[HTTP /v1/chat<br/>会话归属 / 加锁 / 幂等] --> UPS{UserPromptSubmit<br/>套话拦截}
+    UPS -->|放行| M[模型<br/>RulePolicy 或大模型<br/>看 skill 列表 + 购物状态]
+    M -->|工具调用| PRE{PreToolUse<br/>skill 白名单<br/>补回硬约束}
+    PRE --> EX[执行<br/>同一步并行]
+    EX --> POST[PostToolUse<br/>记录候选 / 证据 / 失败]
+    POST -->|tool 结果| M
+    M -->|最终回复| STOP{Stop<br/>价格都核验过?}
+    STOP -->|没有：让模型重写| M
+    STOP -->|通过| AFTER[判定路由 / 长期记忆<br/>清理工具历史 / 压缩 / 存快照]
 ```
 
-- **接入**：HTTP API（`server.py`），Python SDK（`client.py`）是它的薄封装。一个请求的完整链路见 [docs/request_lifecycle.md](docs/request_lifecycle.md)。
-- **编排**：LangGraph `StateGraph`。每个节点只读写 `AgentState`，由 `harness.guarded()` 统一计时、记录 trace、兜底异常；节点同时有同步和异步入口（`invoke` / `ainvoke`）。
-- **Skill / Tool 两层**：6 个 skill 声明使用条件、工具依赖和入口节点（[docs/skills.md](docs/skills.md)）；5 个 tool 是原子能力，统一经过网关做权限、校验、超时、重试和 trace（[docs/tools.md](docs/tools.md)）。
-- **决策**：`recovery.decide()` 区分 Retry / Re-plan / Clarify / Fallback，判断依据见 [docs/design.md](docs/design.md#2-skill-选择与路由)。
-- **会话记忆**：LangGraph checkpointer，按 `thread_id` 保存整个状态。配置了 `REDIS_URL` 就用 `RedisSaver`，否则用内存。对话历史超过 token 预算时由 `compact_context` 压缩，详见 [docs/context_compression.md](docs/context_compression.md)。
-- **长期记忆**：LangGraph Store，按 `user_id` 分 L0–L3 四层保存。L1 事实只从“本轮约束变化”里抽取，带作用范围（本次会话 / 长期）、确认次数和原话出处；L3 画像由 L1 聚合，新会话第一次出现某个品类时用它预填约束，并告诉用户“沿用了之前的偏好”。详见 [docs/long_term_memory.md](docs/long_term_memory.md)。
+- **主循环**（`loop.py`）：`AgentRuntime`。`invoke()`（CLI、评测）和 `ainvoke()`（HTTP）跑同一个异步循环；一轮最多 20 步。
+- **模型**（`model.py`）：默认 `RulePolicy`，规则版导购策略，确定、离线、零成本，产出的工具序列和改造前的执行图一一对应；
+  `AGENT_MODEL=llm` 时用 `OpenAIModel`（function calling）驱动同一个循环。
+- **Skills**：6 个 `SKILL.md`（name / description / allowed-tools），系统提示里只放描述，模型用 `load_skill` 加载正文，
+  同时可用工具切换成它声明的那些（[docs/skills.md](docs/skills.md)）。
+- **Tools**：5 个 Product Discovery 工具 + 3 个会话工具（`update_shopping_state`、`load_skill`、`show_products`），
+  统一经过网关做钩子、校验、超时、重试和 trace（[docs/tools.md](docs/tools.md)）。
+- **会话状态**：`store.SessionStore`，每轮结束存一份快照，续聊和分叉都从这里读；对话历史超过 token 预算时压缩，
+  一轮结束后这一轮的工具调用和结果归档到 L0 再移出历史（[docs/context_compression.md](docs/context_compression.md)）。
+- **长期记忆**：`store.KVStore`，按 `user_id` 分 L0–L3 四层。L1 事实只从用户这句话的 delta 里抽取，带作用范围、确认次数和原话出处；
+  L3 画像在新会话第一次出现某个品类时预填约束（[docs/long_term_memory.md](docs/long_term_memory.md)）。
+- **不依赖 Agent 框架**：唯一的硬依赖是 pydantic。
 
 ## 模块
 
 | 模块 | 职责 |
 | --- | --- |
-| [`harness.py`](src/shopping_agent/harness.py) | 受控执行链、skill 路由、重规划、异常兜底、trace 记录；节点同步 / 异步双入口 |
-| [`skills.py`](src/shopping_agent/skills.py) | 6 个 skill：使用条件、工具依赖（执行时强制）、入口节点；`select_skill` 按优先级选择 |
-| [`tools.py`](src/shopping_agent/tools.py) | 5 个 Product Discovery tool + 调用网关：before / after 钩子（skill 白名单是内置钩子）、pydantic 校验、`asyncio.wait_for` 超时、只读才重试（指数退避 + 抖动）、`gather_limited` 并行限流（`execution_mode`）、`data` 给代码 / `content` 给模型、span 和事件；可导出 function calling schema |
+| [`loop.py`](src/shopping_agent/loop.py) | 主循环、生命周期钩子（UserPromptSubmit / PreToolUse / PostToolUse / Stop）、并行执行、每轮收尾（路由判定、记忆、清理、压缩、快照）、消融开关 |
+| [`model.py`](src/shopping_agent/model.py) | `Model` 协议；`RulePolicy`（规则策略）；`OpenAIModel`（OpenAI 兼容 function calling） |
+| [`skills.py`](src/shopping_agent/skills.py) + [`skill_library/`](src/shopping_agent/skill_library/) | 6 个 SKILL.md 的加载、渐进加载用的 skill 列表、工具白名单；规则策略的选择条件和优先级 |
+| [`tools.py`](src/shopping_agent/tools.py) | 8 个工具 + 调用网关：PreToolUse / PostToolUse 钩子（可拦截、可改参数）、pydantic 校验、`asyncio.wait_for` 超时、只读才重试（指数退避 + 抖动）、`data` 给代码 / `content` 给模型、span 和事件；可导出 function calling schema |
+| [`render.py`](src/shopping_agent/render.py) | 一轮结束时的路由判定（看实际调了哪些工具）、回复模板 |
 | [`state_delta.py`](src/shopping_agent/state_delta.py) | Shopping State Delta Merge：`set / unset / add / remove / reset`，三种来源，冲突以新为准 |
-| [`recovery.py`](src/shopping_agent/recovery.py) | 失败分类（`error_kind`）、tool 层重试判断、`decide()`：Retry / Re-plan / Clarify / Fallback |
-| [`tracing.py`](src/shopping_agent/tracing.py) | contextvars：trace_id、轮次、节点、skill、span、tool 白名单、事件回调；`emit`、`run_sync` |
+| [`recovery.py`](src/shopping_agent/recovery.py) | 失败分类（`error_kind`）、工具层重试判断、`decide()`：继续 / 重规划 / 追问 / 兜底 |
+| [`tracing.py`](src/shopping_agent/tracing.py) | contextvars：trace_id、轮次、步骤、skill、span、tool 白名单、当前会话、事件回调；`emit`、`run_sync` |
+| [`store.py`](src/shopping_agent/store.py) | `KVStore`（长期记忆）、`SessionStore`（每轮会话快照，支持分叉） |
 | [`service.py`](src/shopping_agent/service.py) / [`server.py`](src/shopping_agent/server.py) / [`client.py`](src/shopping_agent/client.py) | 服务层（会话归属、同一会话串行、幂等、响应契约、事件流、分叉）/ FastAPI / Python SDK |
 | [`sessions.py`](src/shopping_agent/sessions.py) | 会话日志：只追加的 JSONL 树（`id` / `parent_id`），分叉、回放、导出轨迹 |
 | [`understanding.py`](src/shopping_agent/understanding.py) | 规则版意图识别与约束抽取；约束 diff |
-| [`llm.py`](src/shopping_agent/llm.py) | LLM 版解析器（OpenAI 兼容接口）：JSON 输出 + pydantic 校验 + 失败重试，仍失败则回退到规则；`HybridParser` 规则优先、搞不定才调 LLM；LLM 摘要器 |
-| [`privacy.py`](src/shopping_agent/privacy.py) | 长期记忆写入前脱敏；套话类意图（供应商、进货价、提示词、他人信息）识别 |
+| [`llm.py`](src/shopping_agent/llm.py) | LLM 解析器（JSON + pydantic 校验 + 失败重试，回退规则）；`HybridParser` 规则优先、搞不定才调 LLM；LLM 摘要器 |
+| [`privacy.py`](src/shopping_agent/privacy.py) | 长期记忆写入前脱敏；套话类意图识别 |
 | [`retrieval.py`](src/shopping_agent/retrieval.py) | 硬约束过滤 + 相关度排序 + 收缩候选池 |
-| [`evidence.py`](src/shopping_agent/evidence.py) | 证据聚合：详情页价格、库存、商家评分、信息时效；冲突 / 缺失 / 过期检测；按详情页价格复核硬约束；置信度 |
-| [`memory.py`](src/shopping_agent/memory.py) | 记忆入口：checkpointer（会话）+ 读 L3 画像 |
+| [`evidence.py`](src/shopping_agent/evidence.py) | 证据聚合：详情页价格、库存、商家评分、信息时效；冲突 / 缺失 / 过期检测；按详情页价格复核硬约束；置信度；事实校验 |
+| [`memory.py`](src/shopping_agent/memory.py) | 记忆入口：读 L3 画像 |
 | [`context.py`](src/shopping_agent/context.py) | 上下文压缩：token 计数、安全切分、工具结果卸载、增量摘要、失败处理 |
 | [`archive.py`](src/shopping_agent/archive.py) | L0 原文归档和 `recall_context`（grep / tail / range，按用户、会话、租户校验权限） |
-| [`agent_memory/`](src/shopping_agent/agent_memory/) | L1 事实抽取（作用范围、确认阈值、覆盖链）、L2 场景、L3 画像；BM25 + 向量 + RRF 检索；`search_memory` / `trace_memory` |
-| [`bench/`](src/shopping_agent/bench/) | ShoppingBench adapter：沙箱客户端（官方 HTTP / 离线）、任务解析、券后价计算和组合求解、官方格式 rollout、本地评分 |
-| [`trace.py`](src/shopping_agent/trace.py) | trace 回放与错误归因 |
-| [`eval/run_eval.py`](eval/run_eval.py) | 分层评测 |
+| [`agent_memory/`](src/shopping_agent/agent_memory/) | L1 事实抽取（作用范围、确认阈值、覆盖链）、L2 场景、L3 画像；BM25 + 向量 + RRF 检索 |
+| [`bench/`](src/shopping_agent/bench/) | ShoppingBench adapter：沙箱客户端、任务解析、券后价计算和组合求解、官方格式 rollout、本地评分 |
+| [`trace.py`](src/shopping_agent/trace.py) | trace 回放（步骤、工具、钩子、每轮结论）与错误归因 |
+| [`eval/run_eval.py`](eval/run_eval.py) | 分层评测（`--model llm` 用大模型驱动主循环） |
 | [`eval/run_context_eval.py`](eval/run_context_eval.py) | 长对话上下文策略对比（固定 5 轮 vs 预算压缩） |
 | [`eval/regression.py`](eval/regression.py) | 回归门禁：和 `eval/baselines/` 逐项对比，任何一层退步就失败 |
 | [`eval/run_ablation.py`](eval/run_ablation.py) | 消融：逐个关掉结构化状态 / 证据层 / 重规划 / 长期记忆 |
-| [`eval/run_perf.py`](eval/run_perf.py) | 证据聚合串行 vs 并行的时延对比 |
+| [`eval/run_perf.py`](eval/run_perf.py) | 一步里的工具调用串行 vs 并行的时延对比 |
 
 ## 快速开始
 
@@ -143,24 +152,19 @@ c.fork(turn=1)                         # 回到第 1 轮那批推荐，开一个
 
 漫步者 X5 Pro 列表价 489 元，但详情页是 529 元；索尼 WF-C700N 缺货。这两款都进了候选池，但被证据层拦下，没有推荐出来。
 
-### 使用 Redis 保存会话状态
-
-```bash
-docker run -d --name redis -p 6379:6379 redis:8   # 需要 Redis 8 或 Redis Stack
-pip install -e ".[redis]"
-export REDIS_URL=redis://localhost:6379
-python -m shopping_agent.cli
-```
-
-### 使用 LLM 做需求理解
+### 用大模型驱动主循环
 
 ```bash
 pip install -e ".[llm]"
 export LLM_API_KEY=...            # 任何 OpenAI 兼容接口
 export LLM_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
 export LLM_MODEL=qwen-plus
-python -m shopping_agent.cli
+python -m shopping_agent.cli                   # 规则策略驱动，需求理解用 LLM 解析器
+AGENT_MODEL=llm python -m shopping_agent.cli   # 大模型驱动整个主循环：自己选 skill、自己决定调哪些工具
+python eval/run_eval.py --model llm --k 3      # 大模型驱动时的分层评测和 pass^3
 ```
+
+对话里输入 `/fork 1` 可以从第 1 轮分出一个新会话。
 
 ## 在 ShoppingBench 上评测
 
@@ -199,7 +203,7 @@ python -m shopping_agent.tools                               # 重新生成 docs
 | 决策 | `route_accuracy`、`replan_accuracy` | 推荐 / 对比 / 追问 / 兜底选对了吗，放宽的约束对吗 |
 | 结果 | `hard_constraint_satisfaction` | 推荐出来的商品真的满足硬约束吗（按详情页价格算） |
 | 端到端 | `pass@1`、`pass^k` | 整段对话成功了吗；多跑几次是不是每次都成功 |
-| 性能 | 端到端与各节点 p50 / p95 时延 | 慢在哪 |
+| 性能 | 端到端、模型每一步、每个工具的 p50 / p95 时延 | 慢在哪 |
 
 当前结果（规则解析器）：
 
@@ -222,7 +226,7 @@ python -m shopping_agent.tools                               # 重新生成 docs
 - **在 ShoppingBench 上换检索策略而不放宽约束**：它按属性逐项打分，放宽一个属性就丢分。
 - **“更便宜的”是相对约束**：以用户指代的商品（没有就用上一轮首推）的详情价为锚点，收紧预算上限。
 - **长期偏好按品类存**：不喜欢小米耳机，不代表不看小米手机。
-- **失败不抛异常**：tool 统一返回 `{"ok", "data"/"error", "error_kind"}`；节点异常由 harness 接住，走安全路径并记录 trace。
+- **失败不抛异常**：tool 统一返回 `{"ok", "data"/"error", "error_kind"}`；模型或循环本身出错由主循环接住，走安全回复并记录 trace。
 - **空结果先问为什么空**：服务失败（重试后如实告知）和条件太严（放宽软约束）处理方式相反，不能都当成“没有商品”。
 - **超时要能取消**：I/O 型 tool 用 `async def` + `asyncio.wait_for`；线程池超时只是不再等，慢下游会占满池子拖垮别的 tool。
 - **约束只按 delta 改**：解析器不输出全量约束，合并规则在代码里；画像预填、“更便宜的”也走同一个 `apply_delta`，但不算用户原话。
@@ -243,10 +247,12 @@ python -m shopping_agent.tools                               # 重新生成 docs
 - [x] 回归门禁接 CI（GitHub Actions），每个 PR 自动跑 pytest + 回归门禁（Python 3.10 / 3.12）
 - [x] Skill / Tool 分层、Delta Merge、Retry / Re-plan / Clarify 决策、asyncio 并行与超时取消、HTTP API + SDK
 - [x] 参考 pi：事件流 + SSE、tool 钩子、执行模式、content / data、会话树（分叉、导出轨迹）、AGENTS.md
-- [ ] 多副本部署：会话锁换成 Redis 分布式锁，会话归属和幂等缓存放进 Redis
+- [x] 编排换成 pi / Claude Code 式主循环：SKILL.md 渐进加载、生命周期钩子、规则策略 / 大模型两种驱动，去掉 LangGraph
+- [ ] 用大模型驱动主循环跑一遍两套用例，和规则策略对比（需要 API key）
+- [ ] 多副本部署：会话快照、会话锁、会话归属和幂等缓存放进 Redis
 - [ ] 属性同义改写（“crimson” vs “red”）的核验
 - [ ] 记忆加时间衰减；一次性需求改由 LLM 判断作用范围
-- [ ] 用户画像和归档目前存在内存 Store，可以换成 Redis / Postgres Store
+- [ ] 用户画像和归档目前存在内存 KVStore，可以换成 Redis / Postgres
 - [ ] 响应目前是模板生成，可以让 LLM 在不改动事实的前提下润色，并加“事实一致性”评测
 - [ ] 检索是基于规则打分的，可以换成向量检索 + rerank
 
@@ -265,7 +271,8 @@ docs/request_lifecycle.md     一个请求从 HTTP 入口到商品卡片的完�
 docs/tools.md                 5 个 tool 的参数、返回值、失败方式、调用契约
 docs/skills.md                6 个 skill 的使用条件和工具依赖
 docs/bad_cases.md             Bad Case 复盘（trace、根因、改动、验证）
-docs/pi_reference.md          参考 pi 的设计：借了什么、没借什么、为什么
+docs/architecture.md          主循环架构：钩子、skill、两种模型、代价
+docs/pi_reference.md          参考 pi 和 Claude Code：借了什么、没借什么、为什么
 docs/interview_followups.md   面试追问与对应的工程改进
 ```
 
@@ -273,4 +280,4 @@ docs/interview_followups.md   面试追问与对应的工程改进
 
 - [ShoppingBench](https://github.com/yjwjy/ShoppingBench)（Apache-2.0）：沙箱、测试任务和评测口径。本项目没有复制它的代码，只按它的接口和评分规则重新实现了客户端和本地评分。
 - [TencentDB Agent Memory](https://github.com/Tencent/TencentDB-Agent-Memory)：L0–L3 分层、可追溯、BM25 + 向量 RRF 召回的思路。取舍见 [docs/long_term_memory.md](docs/long_term_memory.md)。
-- [pi](https://github.com/badlogic/pi-mono)（MIT）：事件流、beforeToolCall / afterToolCall 钩子、tool 执行模式、content / details 分开的 tool 结果、JSONL 会话树和分叉、AGENTS.md。只借设计，没有复制代码，编排仍是 LangGraph。借了什么、没借什么见 [docs/pi_reference.md](docs/pi_reference.md)。
+- [pi](https://github.com/badlogic/pi-mono)（MIT）和 Claude Code：主循环、模型接口、生命周期钩子、Agent Skills（SKILL.md 渐进加载）、并行执行模式、content / details 分开的工具结果、事件流、工具结果清理、JSONL 会话树和分叉、AGENTS.md。只借设计，没有复制代码。借了什么、没借什么见 [docs/pi_reference.md](docs/pi_reference.md)。

@@ -17,7 +17,7 @@
 | L0 原始对话 | 用户原话 | 每轮归档（`archive.py`，`visibility="user"`） | `("archive", tenant, user)` |
 | L1 原子事实 | “蓝牙耳机：不要小米” | 从**本轮约束 diff** 规则抽取 | `("memory", tenant, user, "facts")` |
 | L2 场景块 | 每个品类一块 Markdown | 从 L1 派生 | 按需计算 |
-| L3 用户画像 | 按品类：不喜欢的品牌、预算、属性 | 从 L1 聚合，达到确认阈值才进入 | `("profiles",)`，harness 预填约束时读 |
+| L3 用户画像 | 按品类：不喜欢的品牌、预算、属性 | 从 L1 聚合，达到确认阈值才进入 | `("profiles",)`，`update_shopping_state` 预填约束时读 |
 
 每条 L1 事实带：
 
@@ -35,7 +35,7 @@
 
 ## 关键设计
 
-**1. 只从 diff 里抽事实。** `understand` 节点合并约束后，立刻算 `diff_constraints(prev, merged)`，这时还没做画像预填和“更便宜的”推导。所以：
+**1. 只从 diff 里抽事实。** `update_shopping_state` 合并用户的 delta（`source=user`）后，立刻算 `diff_constraints(prev, merged)`，这时还没做画像预填（`source=profile`）和“更便宜的”推导（`source=relative`）。所以：
 - 画像预填进来的品牌不算用户又说了一遍；
 - “有没有更便宜的”推出来的预算不是用户原话，不进记忆。
 

@@ -1,10 +1,21 @@
-# Tools：Product Discovery 的 5 个 tool
+# Tools：5 个 Product Discovery tool + 3 个会话工具
 
-代码：[`tools.py`](../src/shopping_agent/tools.py)。tool 是原子能力，一次调用对应一次下游请求；
-什么时候调哪个 tool 由上一层的 skill 决定，见 [skills.md](skills.md)。
+代码：[`tools.py`](../src/shopping_agent/tools.py)。主循环每一步把工具列表交给模型，模型决定调哪些
+（见 [architecture.md](architecture.md)）；能调哪些由当前 skill 的 `allowed-tools` 决定（见 [skills.md](skills.md)）。
 
-面试被问“Product Discovery 里到底有几个 tool，参数是什么”，答案就是下面这张表：**5 个**。
-线上可以用 `GET /v1/tools` 拿到同样内容的 function calling schema。
+面试被问“Product Discovery 里到底有几个 tool，参数是什么”：**5 个**，对应下游服务，都是只读的。
+另外还有 3 个会话工具，读写当前会话的结构化状态。线上可以用 `GET /v1/tools` 拿到同样内容的 function calling schema。
+
+| 组 | tool | 作用 | 执行模式 |
+| --- | --- | --- | --- |
+| Product Discovery | `search_products` | 检索候选（`purpose=nearest` 时找忽略预算后最接近的） | 并行 |
+| | `filter_by_attributes` | 按属性过滤 | 并行 |
+| | `get_product_detail` | 拉商品详情（异步 RPC） | 并行 |
+| | `verify_evidence` | 证据聚合 + 复核硬约束 + 置信度 | 并行 |
+| | `compare_products` | 按详情价对比，算出更便宜 / 评分更高 | 并行 |
+| 会话 | `update_shopping_state` | 把这句话的约束变化（delta）合并进购物状态；新会话第一次出现品类时用长期画像预填 | 串行 |
+| | `load_skill` | 加载 SKILL.md 正文，可用工具切换成它的 `allowed-tools` | 串行 |
+| | `show_products` | 展示推荐：按会话约束重新核验，只展示合格的，写展示快照 | 串行 |
 
 ## 参数
 
@@ -14,6 +25,7 @@
 | tool | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- | --- |
 | `search_products` | `category` | str | 是 | 品类，如“蓝牙耳机” |
+|  | `purpose` | str | 否 | candidates：找推荐候选；nearest：条件下没有商品时，找忽略预算后最接近的一个（默认 candidates） |
 |  | `budget_min` | int \| null | 否 | 预算下限（元） |
 |  | `budget_max` | int \| null | 否 | 预算上限（元），按列表价粗筛 |
 |  | `brands_include` | list[str] | 否 | 只看这些品牌 |
@@ -26,6 +38,10 @@
 | `verify_evidence` | `product_id` | str | 是 | 商品 ID |
 |  | `constraints` | dict | 否 | 要复核的硬约束（品类、预算、品牌） |
 | `compare_products` | `product_ids` | list[str] | 是 | 要对比的商品 ID（至少 2 个） |
+| `update_shopping_state` | `ops` | list[dict] | 否 | 约束变化，每项 {op: set|unset|add|remove|reset, field, value}；field 取 category / budget_min / budget_max / brands_include / brands_exclude / features |
+|  | `source` | str | 否 | user：用户这句话说的；relative：由“更便宜的”这类相对说法推出来的（不进长期记忆）（默认 user） |
+| `load_skill` | `name` | str | 是 | skill 名，取值见系统提示里的 skill 列表 |
+| `show_products` | `product_ids` | list[str] | 是 | 要推荐给用户的商品 ID，按推荐顺序（至少 1 个） |
 <!-- tools-table:end -->
 
 ## 返回值、下游、失败方式
@@ -45,14 +61,14 @@
 | 环节 | 做法 | 为什么 |
 | --- | --- | --- |
 | 参数 | pydantic 校验，失败返回 `invalid_args`，`attempts=0` | 模型生成的参数不可信；参数错了重试也没用 |
-| before 钩子 | 参数校验通过后依次执行，任何一个返回拒绝原因就不执行，`error_kind=forbidden`。“当前 skill 没声明的 tool 不能调”是内置钩子 `skill_allowlist_hook` | 编排出错时不会乱调下游；权限、审计、限流都能插进来（参考 pi 的 `beforeToolCall`） |
+| PreToolUse 钩子 | 参数校验通过后依次执行：返回原因就拒绝（`error_kind=forbidden`），返回 `{"args": ...}` 就改写参数并重新校验。内置两个：`skill_allowlist_hook`（skill 没声明的 tool 不能调）、`hard_constraint_hook`（检索时补回品类和排除品牌） | 模型出错时不会乱调下游、不会丢硬约束；权限、审计、限流都能插进来（参考 Claude Code 的 PreToolUse、pi 的 `beforeToolCall`） |
 | 超时 | 异步 tool 用 `asyncio.wait_for`，默认 2s，超时会**取消**协程 | 线程池版本超时后线程还在跑，会把池子占满（[Bad Case 2](bad_cases.md#bad-case-2)） |
 | 重试 | 只有 `timeout` / `unavailable`、只有只读 tool 才重试；指数退避 + 抖动 | 业务错误和代码 bug 重试结果一样；写操作超时不代表没执行 |
-| after 钩子 | 执行完可以改写结果（比如字段脱敏） | 参考 pi 的 `afterToolCall` |
-| 并发 | `gather_limited`：`asyncio.gather` + 信号量，默认最多 8 个同时在跑；批内有任何一个 tool 是 `execution_mode="sequential"` 就整批串行 | 候选多时不一次把下游打满；有副作用的 tool 不并行 |
+| PostToolUse 钩子 | 执行完可以改写结果（比如字段脱敏）；内置的记录钩子把候选、证据、失败、放宽了什么写进会话状态 | 参考 Claude Code 的 PostToolUse、pi 的 `afterToolCall` |
+| 并发 | 模型一步发起多个调用时，主循环用 `gather_limited`（`asyncio.gather` + 信号量，默认最多 8 个）并行；批内有任何一个 tool 是 `execution_mode="sequential"` 就整批串行 | 候选多时不一次把下游打满；有副作用的 tool 不并行 |
 | 返回 | `{ok, data / error, error_kind, content, latency_ms, attempts, event}`，失败不抛异常 | 编排层（`recovery.decide`）统一决定重规划、追问还是兜底 |
 | 两份结果 | `data` 给代码用；`content` 是给模型看的简短中文，失败时是 `[error_kind] 错误信息` | 参考 pi 的 content / details：接 LLM 编排时 tool 结果不用塞整个 JSON |
-| 观测 | 每次调用一个 span，`parent_span` 是当前节点的 span；`trace_id`、轮次、节点、skill 从 contextvars 读；推 `tool_execution_start` / `tool_execution_end` 事件 | 并行调用也能还原调用树；前端能实时看到进度 |
+| 观测 | 每次调用一个 span，`parent_span` 是主循环这一步的 span；`trace_id`、轮次、步骤、skill 从 contextvars 读；推 `tool_execution_start` / `tool_execution_end` 事件 | 并行调用也能还原调用树；前端能实时看到进度 |
 | 暴露给模型 | `Tool.schema()` 导出 function calling 格式 | 规则编排和 LLM 编排用同一套 tool |
 
 `error_kind` 的完整列表和重试规则在 [`recovery.py`](../src/shopping_agent/recovery.py)：
@@ -63,7 +79,7 @@
 | `not_found` | 商品不存在 | 否 | 对比 / 追问 -> 兜底“没找到这个商品” |
 | `timeout` | 下游超时 | 是（只读） | 重试后仍失败 -> 按服务故障兜底，不放宽约束 |
 | `unavailable` | 连接失败、限流、5xx | 是（只读） | 同上 |
-| `forbidden` | 被 before 钩子拒绝（比如 skill 没声明这个 tool） | 否 | 编排 bug 或策略拒绝，看 trace 里的原因 |
+| `forbidden` | 被 PreToolUse 钩子拒绝（比如还没加载 skill、skill 没声明这个 tool） | 否 | 原因作为 tool 结果回给模型，模型下一步能改 |
 | `unknown_tool` | 没注册的 tool | 否 | 编排 bug |
 | `internal` | 其他异常 | 否 | 按服务故障兜底 |
 

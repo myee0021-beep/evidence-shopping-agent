@@ -5,6 +5,18 @@
 
 这三个都是在这个仓库里做代码审查时发现、再写脚本复现的，不是线上事故。面试时如实这么说。
 
+> **架构说明**：这三个 case 发生在 LangGraph 执行图版本上，下面的“修复前”输出和节点名（`judge`、`gather_evidence`）都是当时的。
+> 之后编排换成了 pi / Claude Code 式主循环（[architecture.md](architecture.md)），修复还在，只是位置变了：
+>
+> | case | 执行图版本的修复位置 | 主循环版本的修复位置 |
+> | --- | --- | --- |
+> | 1 服务故障被当成没有商品 | `retrieve` / `gather_evidence` 写 `tool_errors`，`judge` 调 `recovery.decide()` | PostToolUse 记录钩子写 `tool_errors`；规则策略调 `recovery.decide()`；`render.classify_outcome` 判定 `service_unavailable` |
+> | 2 超时线程占满线程池 | 工具网关改 asyncio | 不变（工具网关）；并行从节点内部挪到主循环的一步里 |
+> | 3 同一会话并发丢一整轮 | 服务层按 thread_id 加锁（防 checkpoint 覆盖） | 不变（服务层）；防的是会话快照被覆盖 |
+>
+> 回归测试（`test_bad_case_1_search_outage_is_not_a_replan`、`test_timeouts_do_not_exhaust_capacity`、
+> `test_concurrent_requests_on_one_thread_are_serialized`）在主循环版本上同样通过。
+
 ---
 
 <a id="bad-case-1"></a>
