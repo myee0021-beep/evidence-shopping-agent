@@ -44,13 +44,15 @@
 
 | 环节 | 做法 | 为什么 |
 | --- | --- | --- |
-| 权限 | 当前 skill 没声明的 tool 直接拒绝，`error_kind=forbidden`，不调下游 | 编排出错时不会乱调下游；skill 的工具依赖不只是文档 |
 | 参数 | pydantic 校验，失败返回 `invalid_args`，`attempts=0` | 模型生成的参数不可信；参数错了重试也没用 |
+| before 钩子 | 参数校验通过后依次执行，任何一个返回拒绝原因就不执行，`error_kind=forbidden`。“当前 skill 没声明的 tool 不能调”是内置钩子 `skill_allowlist_hook` | 编排出错时不会乱调下游；权限、审计、限流都能插进来（参考 pi 的 `beforeToolCall`） |
 | 超时 | 异步 tool 用 `asyncio.wait_for`，默认 2s，超时会**取消**协程 | 线程池版本超时后线程还在跑，会把池子占满（[Bad Case 2](bad_cases.md#bad-case-2)） |
 | 重试 | 只有 `timeout` / `unavailable`、只有只读 tool 才重试；指数退避 + 抖动 | 业务错误和代码 bug 重试结果一样；写操作超时不代表没执行 |
-| 并发 | `gather_limited`：`asyncio.gather` + 信号量，默认最多 8 个同时在跑 | 候选多时不一次把下游打满 |
-| 返回 | `{ok, data / error, error_kind, latency_ms, attempts, event}`，失败不抛异常 | 编排层（`recovery.decide`）统一决定重规划、追问还是兜底 |
-| 观测 | 每次调用一个 span，`parent_span` 是当前节点的 span；`trace_id`、轮次、节点、skill 从 contextvars 读 | 并行调用也能还原调用树；不用层层传参 |
+| after 钩子 | 执行完可以改写结果（比如字段脱敏） | 参考 pi 的 `afterToolCall` |
+| 并发 | `gather_limited`：`asyncio.gather` + 信号量，默认最多 8 个同时在跑；批内有任何一个 tool 是 `execution_mode="sequential"` 就整批串行 | 候选多时不一次把下游打满；有副作用的 tool 不并行 |
+| 返回 | `{ok, data / error, error_kind, content, latency_ms, attempts, event}`，失败不抛异常 | 编排层（`recovery.decide`）统一决定重规划、追问还是兜底 |
+| 两份结果 | `data` 给代码用；`content` 是给模型看的简短中文，失败时是 `[error_kind] 错误信息` | 参考 pi 的 content / details：接 LLM 编排时 tool 结果不用塞整个 JSON |
+| 观测 | 每次调用一个 span，`parent_span` 是当前节点的 span；`trace_id`、轮次、节点、skill 从 contextvars 读；推 `tool_execution_start` / `tool_execution_end` 事件 | 并行调用也能还原调用树；前端能实时看到进度 |
 | 暴露给模型 | `Tool.schema()` 导出 function calling 格式 | 规则编排和 LLM 编排用同一套 tool |
 
 `error_kind` 的完整列表和重试规则在 [`recovery.py`](../src/shopping_agent/recovery.py)：
@@ -61,7 +63,7 @@
 | `not_found` | 商品不存在 | 否 | 对比 / 追问 -> 兜底“没找到这个商品” |
 | `timeout` | 下游超时 | 是（只读） | 重试后仍失败 -> 按服务故障兜底，不放宽约束 |
 | `unavailable` | 连接失败、限流、5xx | 是（只读） | 同上 |
-| `forbidden` | skill 没声明这个 tool | 否 | 编排 bug，看 trace |
+| `forbidden` | 被 before 钩子拒绝（比如 skill 没声明这个 tool） | 否 | 编排 bug 或策略拒绝，看 trace 里的原因 |
 | `unknown_tool` | 没注册的 tool | 否 | 编排 bug |
 | `internal` | 其他异常 | 否 | 按服务故障兜底 |
 

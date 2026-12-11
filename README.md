@@ -19,6 +19,8 @@
 | 下游慢拖垮整条链路 | asyncio 并行拉详情 + 信号量限流；超时真正取消协程；只读 tool 指数退避重试，写操作不重试 |
 | 多轮约束合并靠模型“抄一遍” | State Delta Merge：解析器只输出本轮变化，合并规则是确定的纯函数，冲突以新为准并告知用户 |
 | 平台怎么接入 | HTTP API（FastAPI）+ Python SDK；会话归属校验、同一会话串行、`X-Request-ID` 幂等和链路追踪 |
+| 用户干等整轮结束 | 参考 pi 的事件模型，`/v1/chat/stream` 用 SSE 实时推节点和 tool 事件 |
+| 想回到之前那批推荐继续聊 | 参考 pi 的会话树：每轮一条带 `id` / `parent_id` 的 JSONL 记录，可以从第 N 轮分叉出新会话，也能导出成轨迹数据 |
 | 出了 bad case 不知道错在哪 | 每个节点、每次 tool 调用都写 trace（span / parent_span / trace_id），支持按请求回放和错误归因；复盘见 [docs/bad_cases.md](docs/bad_cases.md) |
 | 改了策略不知道有没有引入新问题 | 回归门禁：分层指标 + 失败阶段分布和基线逐项对比；消融表量化每个模块的贡献 |
 | 用户隐私、套话、模型编造 | 记忆按用户隔离并脱敏；套话意图直接拦截；回复里的价格必须和证据层一致 |
@@ -54,11 +56,12 @@ flowchart LR
 | --- | --- |
 | [`harness.py`](src/shopping_agent/harness.py) | 受控执行链、skill 路由、重规划、异常兜底、trace 记录；节点同步 / 异步双入口 |
 | [`skills.py`](src/shopping_agent/skills.py) | 6 个 skill：使用条件、工具依赖（执行时强制）、入口节点；`select_skill` 按优先级选择 |
-| [`tools.py`](src/shopping_agent/tools.py) | 5 个 Product Discovery tool + 调用网关：skill 白名单、pydantic 校验、`asyncio.wait_for` 超时、只读才重试（指数退避 + 抖动）、`gather_limited` 并行限流、span；可导出 function calling schema |
+| [`tools.py`](src/shopping_agent/tools.py) | 5 个 Product Discovery tool + 调用网关：before / after 钩子（skill 白名单是内置钩子）、pydantic 校验、`asyncio.wait_for` 超时、只读才重试（指数退避 + 抖动）、`gather_limited` 并行限流（`execution_mode`）、`data` 给代码 / `content` 给模型、span 和事件；可导出 function calling schema |
 | [`state_delta.py`](src/shopping_agent/state_delta.py) | Shopping State Delta Merge：`set / unset / add / remove / reset`，三种来源，冲突以新为准 |
 | [`recovery.py`](src/shopping_agent/recovery.py) | 失败分类（`error_kind`）、tool 层重试判断、`decide()`：Retry / Re-plan / Clarify / Fallback |
-| [`tracing.py`](src/shopping_agent/tracing.py) | contextvars：trace_id、轮次、节点、skill、span、tool 白名单；`run_sync` |
-| [`service.py`](src/shopping_agent/service.py) / [`server.py`](src/shopping_agent/server.py) / [`client.py`](src/shopping_agent/client.py) | 服务层（会话归属、同一会话串行、幂等、响应契约）/ FastAPI / Python SDK |
+| [`tracing.py`](src/shopping_agent/tracing.py) | contextvars：trace_id、轮次、节点、skill、span、tool 白名单、事件回调；`emit`、`run_sync` |
+| [`service.py`](src/shopping_agent/service.py) / [`server.py`](src/shopping_agent/server.py) / [`client.py`](src/shopping_agent/client.py) | 服务层（会话归属、同一会话串行、幂等、响应契约、事件流、分叉）/ FastAPI / Python SDK |
+| [`sessions.py`](src/shopping_agent/sessions.py) | 会话日志：只追加的 JSONL 树（`id` / `parent_id`），分叉、回放、导出轨迹 |
 | [`understanding.py`](src/shopping_agent/understanding.py) | 规则版意图识别与约束抽取；约束 diff |
 | [`llm.py`](src/shopping_agent/llm.py) | LLM 版解析器（OpenAI 兼容接口）：JSON 输出 + pydantic 校验 + 失败重试，仍失败则回退到规则；`HybridParser` 规则优先、搞不定才调 LLM；LLM 摘要器 |
 | [`privacy.py`](src/shopping_agent/privacy.py) | 长期记忆写入前脱敏；套话类意图（供应商、进货价、提示词、他人信息）识别 |
@@ -103,7 +106,22 @@ with ShoppingAgentClient("http://localhost:8000", user_id="u1") as c:
     print(r.skill, r.route, [(p.title, p.price) for p in r.products])
 ```
 
-接口：`POST /v1/chat`（`?debug=true` 返回本轮 trace）、`GET /v1/threads/{id}?user_id=`、`GET /v1/tools`、`GET /v1/skills`、`GET /healthz`。
+接口：
+
+| 方法 | 路径 | 作用 |
+| --- | --- | --- |
+| POST | `/v1/chat` | 一轮对话（`?debug=true` 返回本轮 trace） |
+| POST | `/v1/chat/stream` | 同上，SSE 实时推事件：`agent_start`、`node_start/end`、`tool_execution_start/end`、`message_end`、`agent_end` |
+| POST | `/v1/threads/{id}/fork` | 从第 N 轮分出新会话 |
+| GET | `/v1/threads/{id}/log?user_id=` | 会话日志（跨分叉点的完整路径） |
+| GET | `/v1/threads/{id}?user_id=` | 当前约束、展示快照 |
+| GET | `/v1/tools`、`/v1/skills`、`/healthz` | tool schema、skill 声明、健康检查 |
+
+```python
+for e in c.stream("有没有更便宜的"):     # 流式
+    print(e["type"], e.get("tool", ""))
+c.fork(turn=1)                         # 回到第 1 轮那批推荐，开一个新分支
+```
 
 对话里输入 `/memory` 查看长期记忆（每条事实的作用范围、确认次数、出处），`/state` 查看约束和上下文压缩情况。
 
@@ -224,6 +242,7 @@ python -m shopping_agent.tools                               # 重新生成 docs
 - [ ] 在 ShoppingBench 上跑出 product / voucher 的第一批 ASR，按失败归因挑 2～3 类修，做消融表
 - [x] 回归门禁接 CI（GitHub Actions），每个 PR 自动跑 pytest + 回归门禁（Python 3.10 / 3.12）
 - [x] Skill / Tool 分层、Delta Merge、Retry / Re-plan / Clarify 决策、asyncio 并行与超时取消、HTTP API + SDK
+- [x] 参考 pi：事件流 + SSE、tool 钩子、执行模式、content / data、会话树（分叉、导出轨迹）、AGENTS.md
 - [ ] 多副本部署：会话锁换成 Redis 分布式锁，会话归属和幂等缓存放进 Redis
 - [ ] 属性同义改写（“crimson” vs “red”）的核验
 - [ ] 记忆加时间衰减；一次性需求改由 LLM 判断作用范围
@@ -246,6 +265,7 @@ docs/request_lifecycle.md     一个请求从 HTTP 入口到商品卡片的完�
 docs/tools.md                 5 个 tool 的参数、返回值、失败方式、调用契约
 docs/skills.md                6 个 skill 的使用条件和工具依赖
 docs/bad_cases.md             Bad Case 复盘（trace、根因、改动、验证）
+docs/pi_reference.md          参考 pi 的设计：借了什么、没借什么、为什么
 docs/interview_followups.md   面试追问与对应的工程改进
 ```
 
@@ -253,3 +273,4 @@ docs/interview_followups.md   面试追问与对应的工程改进
 
 - [ShoppingBench](https://github.com/yjwjy/ShoppingBench)（Apache-2.0）：沙箱、测试任务和评测口径。本项目没有复制它的代码，只按它的接口和评分规则重新实现了客户端和本地评分。
 - [TencentDB Agent Memory](https://github.com/Tencent/TencentDB-Agent-Memory)：L0–L3 分层、可追溯、BM25 + 向量 RRF 召回的思路。取舍见 [docs/long_term_memory.md](docs/long_term_memory.md)。
+- [pi](https://github.com/badlogic/pi-mono)（MIT）：事件流、beforeToolCall / afterToolCall 钩子、tool 执行模式、content / details 分开的 tool 结果、JSONL 会话树和分叉、AGENTS.md。只借设计，没有复制代码，编排仍是 LangGraph。借了什么、没借什么见 [docs/pi_reference.md](docs/pi_reference.md)。

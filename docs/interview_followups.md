@@ -270,7 +270,7 @@ async def fetch_all(ids, limit=8):
 
 - **merge vs rebase**：merge 保留分叉历史、生成合并提交，适合合入共享分支；rebase 把自己的提交搬到最新基线上，历史是一条线，
   只用在还没推给别人的分支上。已经推送的分支 rebase 后要 `push --force-with-lease`，会改写别人依赖的历史；
-- **pytest**：这个仓库 118 个测试，fixture 临时注册 tool（`temp_tool`）、`monkeypatch` 模拟下游故障、`parametrize` 做决策表；
+- **pytest**：这个仓库 133 个测试，fixture 临时注册 tool（`temp_tool`）、`monkeypatch` 模拟下游故障、`parametrize` 做决策表；
   CI（`.github/workflows/ci.yml`）在 Python 3.10 / 3.12 上跑 pytest 和回归门禁；
 - **Review 时看什么**：失败路径（超时、空结果、并发）、有没有改写用户约束、写操作有没有被重试、trace 能不能定位问题。
 
@@ -278,3 +278,10 @@ async def fetch_all(ids, limit=8):
 
 见 [bad_cases.md](bad_cases.md)。每个都按“现象 -> 怎么发现 -> trace -> 根因 -> 改动 -> 怎么证明有效”讲，
 并说明是代码审查时发现、写脚本复现的，不是线上事故。
+
+## E10 参考过哪些开源项目？借了什么？
+
+见 [pi_reference.md](pi_reference.md) 和 README 的“参考”。三个：ShoppingBench（评测环境）、TencentDB Agent Memory（分层记忆）、
+pi（事件流、tool 钩子、执行模式、content / details、会话树）。要能说清每个**借了什么、没借什么、为什么没借**，
+比如没借 pi “只给模型 bash”的思路，因为导购的能力在有 schema、能校验、有权限的业务 tool 里。
+

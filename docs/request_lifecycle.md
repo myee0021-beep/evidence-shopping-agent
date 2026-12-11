@@ -148,6 +148,32 @@ sequenceDiagram
 
 下一轮 SDK 自动带上 `thread_id`，“第一个和第三个对比一下”会选中 `product_compare`，从 `gather_evidence` 进入。
 
+## 5. 流式版本
+
+`POST /v1/chat/stream` 跑的是同一条链路，只是把过程中的事件用 SSE 实时推出去（参考 pi 的事件模型）。
+上面这个请求一共推 39 个事件，开头几个（实际输出，省略了时间戳）：
+
+```text
+event: agent_start
+data: {"type": "agent_start", "trace_id": "req-sse-1", "thread_id": "199d04fe8391", "query": "想买个500以内的蓝牙耳机，不要小米", ...}
+event: node_start
+data: {"type": "node_start", "trace_id": "req-sse-1", "turn": 1, "node": "understand", "span": "eb5a96f2", ...}
+event: node_end
+data: {"type": "node_end", "node": "understand", "status": "ok", "latency_ms": 0.91, "summary": {"intent": "search", "skill": "product_discovery"}, ...}
+event: node_start
+data: {"type": "node_start", "node": "retrieve", "skill": "product_discovery", "span": "9f34ea3a", ...}
+event: tool_execution_start
+data: {"type": "tool_execution_start", "node": "retrieve", "tool": "search_products", "args": {...}, ...}
+event: tool_execution_end
+data: {"type": "tool_execution_end", "tool": "search_products", "ok": true, "attempts": 1, "content": "找到 5 个候选：E03、E13、E04、E06、E12", ...}
+...
+event: agent_end
+data: {"type": "agent_end", "response": {...和非流式接口一样的 ChatResponse...}}
+```
+
+实现：服务层把 `asyncio.Queue.put_nowait` 放进 contextvar（`tracing.sink_var`），再 `create_task` 跑这一轮；
+Task 创建时复制 Context，所以执行图里每个节点、每次 tool 调用 `emit` 的事件都进这个队列，接口边从队列取边推。
+
 ## 面试时怎么讲（1 分钟版）
 
 > 平台通过 HTTP 调 Agent 服务，请求带 user_id、thread_id 和 request_id。服务层先校验会话归属，
