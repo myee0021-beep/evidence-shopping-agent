@@ -7,15 +7,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.store.memory import InMemoryStore
+from shopping_agent.store import KVStore
 
 from shopping_agent.agent_memory import LayeredMemory
 from shopping_agent.archive import Caller
 from shopping_agent.catalog import load_catalog
 from shopping_agent.config import load_settings
 from shopping_agent.evidence import fact_check
-from shopping_agent.harness import build_agent
+from shopping_agent.loop import build_agent
 from shopping_agent.llm import HybridParser
 from shopping_agent.privacy import guard_reason, redact_pii
 from shopping_agent.tools import ToolContext, call_tool
@@ -36,7 +35,7 @@ def ask(agent, text, thread="t", user="u"):
 
 def agent(**kw):
     settings = kw.pop("settings", SETTINGS)
-    return build_agent(CATALOG, settings, InMemoryStore(), InMemorySaver(), **kw)
+    return build_agent(CATALOG, settings, KVStore(), None, **kw)
 
 
 # ---------- Q1 回归准入 ----------
@@ -127,7 +126,7 @@ def test_normal_queries_not_guarded():
 
 
 def test_pii_redacted_before_long_term_archive():
-    mem = LayeredMemory(InMemoryStore())
+    mem = LayeredMemory(KVStore())
     c = {"category": "手机", "brands_exclude": ["小米"]}
     q = "手机不要小米，有货打我电话13812345678，邮箱a.b@example.com"
     res = mem.record_turn(Caller("u", "a"), q, {"added": c, "changed": {}, "removed": []}, c, 1)
@@ -141,7 +140,7 @@ def test_rewriter_with_wrong_price_falls_back_to_template():
         return text.replace("499 元", "399 元")
 
     out = ask(agent(rewriter=bad), "想买个500以内的蓝牙耳机，不要小米")
-    respond = next(e for e in out["trace"] if e["node"] == "respond")
+    respond = next(e for e in out["trace"] if e["type"] == "turn")
     assert respond["fact_check"]["ok"] is False and respond["fact_check"]["unverified_prices"] == [399.0]
     assert "399 元" not in out["response"] and "499 元" in out["response"]
 
@@ -154,7 +153,7 @@ def test_rewriter_wording_only_is_accepted():
 def test_fallback_quotes_verified_price():
     out = ask(agent(), "200以内的机械键盘")
     assert out["route"] == "fallback"
-    respond = next(e for e in out["trace"] if e["node"] == "respond")
+    respond = next(e for e in out["trace"] if e["type"] == "turn")
     assert respond["fact_check"]["ok"]
     assert fact_check("A 199 元", {199}) == [] and fact_check("A 198 元", {199}) == [198.0]
 

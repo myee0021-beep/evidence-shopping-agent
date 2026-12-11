@@ -19,12 +19,11 @@ from statistics import median
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from langgraph.checkpoint.memory import InMemorySaver  # noqa: E402
-from langgraph.store.memory import InMemoryStore  # noqa: E402
+from shopping_agent.store import KVStore  # noqa: E402
 
 from shopping_agent.catalog import load_catalog  # noqa: E402
 from shopping_agent.config import load_settings  # noqa: E402
-from shopping_agent.harness import build_agent  # noqa: E402
+from shopping_agent.loop import build_agent  # noqa: E402
 from shopping_agent.trace import turn_events  # noqa: E402
 
 
@@ -38,15 +37,16 @@ def run(parallel: bool, latency_ms: float, cases: list[dict]) -> dict:
     catalog = load_catalog(settings.catalog_path)
     e2e, gather, routes = [], [], []
     for case in cases:
-        agent = build_agent(catalog, settings, InMemoryStore(), InMemorySaver())
+        agent = build_agent(catalog, settings, KVStore(), None)
         for turn in case["turns"]:
             cfg = {"configurable": {"thread_id": f"{case['id']}-{turn.get('thread', 'main')}"}}
             start = time.perf_counter()
             out = agent.invoke({"user_id": case.get("user_id", "u"), "query": turn["user"]}, cfg)
             e2e.append((time.perf_counter() - start) * 1000)
             routes.append(out["route"])
-            gather += [e["latency_ms"] for e in turn_events(out["trace"], out["turn"])
-                       if e["type"] == "node" and e["node"] == "gather_evidence"]
+            # 证据聚合 = 发起 get_product_detail 的那一步里所有工具的墙钟时间
+            gather += [e.get("tools_ms", 0.0) for e in turn_events(out["trace"], out["turn"])
+                       if e["type"] == "step" and "get_product_detail" in e["tool_calls"]]
     return {
         "mode": "parallel" if parallel else "serial",
         "end_to_end_p50": round(median(e2e), 1),

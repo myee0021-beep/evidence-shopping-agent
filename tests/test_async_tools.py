@@ -6,14 +6,13 @@ import time
 from dataclasses import replace
 
 import pytest
-from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.store.memory import InMemoryStore
+from shopping_agent.store import KVStore
 from pydantic import BaseModel
 
 from shopping_agent import tracing
 from shopping_agent.catalog import load_catalog
 from shopping_agent.config import load_settings
-from shopping_agent.harness import build_agent
+from shopping_agent.loop import build_agent
 from shopping_agent.tools import TOOLS, Tool, ToolContext, ToolUnavailable, acall_tool, call_tool, gather_limited
 
 SETTINGS = replace(load_settings(), tool_backoff_ms=0)
@@ -209,17 +208,17 @@ def test_tool_outside_skill_allowlist_is_forbidden():
     assert r["error_kind"] == "forbidden" and r["attempts"] == 0
 
 
-def test_tool_spans_hang_off_node_span():
-    agent = build_agent(CATALOG, SETTINGS, InMemoryStore(), InMemorySaver())
+def test_tool_spans_hang_off_step_span():
+    agent = build_agent(CATALOG, SETTINGS, KVStore(), None)
     out = agent.invoke(
         {"user_id": "u", "query": "500以内的蓝牙耳机"},
         {"configurable": {"thread_id": "t", "request_id": "req-1"}},
     )
     turn = [e for e in out["trace"] if e["turn"] == out["turn"]]
-    node_span = {e["node"]: e["span"] for e in turn if e["type"] == "node"}
-    tools = [e for e in turn if e["type"] == "tool" and e["node"] == "gather_evidence"]
-    assert len(tools) >= 4
-    assert {e["parent_span"] for e in tools} == {node_span["gather_evidence"]}  # 并行子 Task 继承节点的 span
+    step = next(e for e in turn if e["type"] == "step" and "get_product_detail" in e["tool_calls"])
+    tools = [e for e in turn if e["type"] == "tool" and e["node"] == step["node"]]
+    assert len(tools) == len(step["tool_calls"]) >= 4
+    assert {e["parent_span"] for e in tools} == {step["span"]}  # 并行子 Task 继承这一步的 span
     assert len({e["span"] for e in tools}) == len(tools)  # 兄弟调用各自的 span 互不覆盖
     assert {e["trace_id"] for e in turn} == {"req-1"}
     assert {e["skill"] for e in tools} == {"product_discovery"}
@@ -227,8 +226,8 @@ def test_tool_spans_hang_off_node_span():
 
 def test_ainvoke_matches_invoke():
     q = "想买个500以内的蓝牙耳机，不要小米"
-    a = build_agent(CATALOG, SETTINGS, InMemoryStore(), InMemorySaver())
-    b = build_agent(CATALOG, SETTINGS, InMemoryStore(), InMemorySaver())
+    a = build_agent(CATALOG, SETTINGS, KVStore(), None)
+    b = build_agent(CATALOG, SETTINGS, KVStore(), None)
     sync = a.invoke({"user_id": "u", "query": q}, {"configurable": {"thread_id": "t"}})
     asy = asyncio.run(b.ainvoke({"user_id": "u", "query": q}, {"configurable": {"thread_id": "t"}}))
     assert (sync["route"], sync["shown"], sync["response"]) == (asy["route"], asy["shown"], asy["response"])

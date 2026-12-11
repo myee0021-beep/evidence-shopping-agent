@@ -3,14 +3,13 @@
 from dataclasses import replace
 
 import pytest
-from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.store.memory import InMemoryStore
+from shopping_agent.store import KVStore
 
 from shopping_agent.catalog import load_catalog
 from shopping_agent.config import load_settings
-from shopping_agent.harness import build_agent
+from shopping_agent.loop import build_agent
 from shopping_agent.recovery import Action, Situation, decide, should_retry, ToolErrorKind
-from shopping_agent.skills import SKILLS, SkillInput, check_registry, select_skill
+from shopping_agent.skills import SKILLS, SkillInput, allowed_tools, check_registry, select_skill
 from shopping_agent.state_delta import DeltaOp, StateDelta, apply_delta, delta_from_parse
 from shopping_agent.tools import TOOLS
 from shopping_agent.trace import replay
@@ -21,7 +20,7 @@ CATALOG = load_catalog(SETTINGS.catalog_path)
 
 
 def agent(settings=SETTINGS):
-    return build_agent(CATALOG, settings, InMemoryStore(), InMemorySaver())
+    return build_agent(CATALOG, settings, KVStore(), None)
 
 
 def ask(a, text, thread="t", user="u"):
@@ -61,6 +60,7 @@ def test_six_skills_and_their_tools_are_registered():
     ]
     check_registry(set(TOOLS))
     assert SKILLS["product_compare"].tools == ("get_product_detail", "verify_evidence", "compare_products")
+    assert "show_products" in SKILLS["product_discovery"].tools and "show_products" not in SKILLS["product_detail"].tools
     assert SKILLS["clarify_need"].tools == () and SKILLS["safety_guard"].tools == ()
     with pytest.raises(ValueError):
         check_registry({"search_products"})
@@ -71,9 +71,11 @@ def test_every_tool_call_is_declared_by_its_skill():
     for q in ("想买个500以内的蓝牙耳机，不要小米", "第一个和第三个对比一下", "第二个怎么样", "有没有更便宜的", "200以内的机械键盘"):
         out = ask(a, q)
         tools = [e for e in out["trace"] if e["type"] == "tool" and e["turn"] == out["turn"]]
-        allowed = set(SKILLS[out["skill"]].tools)
         assert all(e["ok"] for e in tools), q
-        assert {e["tool"] for e in tools} <= allowed, (q, out["skill"])
+        assert {e["tool"] for e in tools} <= allowed_tools(out["skill"]), (q, out["skill"])
+        # 加载 skill 之前只能用两个会话工具
+        before_skill = [e for e in tools if e["skill"] is None]
+        assert {e["tool"] for e in before_skill} <= {"update_shopping_state", "load_skill"}
 
 
 # ---------- State Delta Merge ----------
@@ -124,7 +126,7 @@ def test_deltas_and_sources_in_trace():
     a = agent()
     ask(a, "想买个500以内的蓝牙耳机，不要小米")
     out = ask(a, "有没有更便宜的")
-    u = next(e for e in out["trace"] if e["node"] == "understand" and e["turn"] == out["turn"])
+    u = next(e for e in out["trace"] if e["type"] == "turn" and e["turn"] == out["turn"])
     assert [d["source"] for d in u["deltas"]] == ["user", "relative"]
     assert u["diff"] == {"added": {}, "changed": {}, "removed": []}  # “更便宜”推出来的预算不算用户原话
 

@@ -1,16 +1,14 @@
 [project]
 name = "evidence-shopping-agent"
-version = "0.2.0"
-description = "基于证据决策的多轮购物 Agent：LangGraph 编排、Skill / Tool 分层、asyncio 并行与失败恢复、分层记忆、HTTP API、分层评测"
+version = "0.3.0"
+description = "基于证据决策的多轮购物 Agent：pi / Claude Code 式主循环、SKILL.md 与钩子、asyncio 并行与失败恢复、分层记忆、HTTP API、分层评测"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-    "langgraph>=1.0",
     "pydantic>=2.6",
 ]
 
 [project.optional-dependencies]
-redis = ["langgraph-checkpoint-redis>=0.1"]
 llm = ["openai>=1.40"]
 api = ["fastapi>=0.110", "uvicorn>=0.29", "httpx>=0.27"]
 dev = ["pytest>=8", "fastapi>=0.110", "httpx>=0.27"]
@@ -21,6 +19,9 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+shopping_agent = ["skill_library/*/SKILL.md"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

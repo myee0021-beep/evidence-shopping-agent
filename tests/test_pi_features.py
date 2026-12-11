@@ -65,8 +65,9 @@ def test_custom_hooks_apply_inside_the_agent():
 
     agent = ShoppingAgent(SETTINGS, hooks=ToolHooks(before=[skill_allowlist_hook, audit]))
     agent.chat(ChatRequest(user_id="u", query="500以内的蓝牙耳机"))
-    assert ("product_discovery", "retrieve", "search_products") in calls
-    assert {c[2] for c in calls if c[1] == "gather_evidence"} == {"get_product_detail", "verify_evidence"}
+    assert (None, "step-1", "update_shopping_state") in calls  # 还没加载 skill
+    assert ("product_discovery", "step-2", "search_products") in calls
+    assert {c[2] for c in calls if c[1] in ("step-3", "step-4")} == {"get_product_detail", "verify_evidence"}
 
 
 # ---------- content（给模型）vs data（给代码） ----------
@@ -87,8 +88,8 @@ def test_content_for_model_and_data_for_code():
 
 def test_sequential_tool_makes_the_batch_sequential(monkeypatch):
     def gather_ms(agent):
-        out = agent.graph.invoke({"user_id": "u", "query": "想买个500以内的蓝牙耳机"}, {"configurable": {"thread_id": "t"}})
-        return next(e["latency_ms"] for e in out["trace"] if e["node"] == "gather_evidence" and e["type"] == "node")
+        out = agent.agent.invoke({"user_id": "u", "query": "想买个500以内的蓝牙耳机"}, {"configurable": {"thread_id": "t"}})
+        return next(e["tools_ms"] for e in out["trace"] if e["type"] == "step" and "get_product_detail" in e["tool_calls"])
 
     slow = replace(SETTINGS, detail_latency_ms=30)
     parallel = gather_ms(ShoppingAgent(slow))
@@ -112,16 +113,17 @@ def test_event_stream_order_and_pairs():
     types = [e["type"] for e in events]
     assert types[0] == "agent_start" and types[-1] == "agent_end"
     assert types.index("message_end") < types.index("agent_end")
-    assert types.count("tool_execution_start") == types.count("tool_execution_end") == 11  # 1 次检索 + 5 × (详情 + 校验)
-    nodes = [e["node"] for e in events if e["type"] == "node_start"]
-    assert nodes == ["understand", "retrieve", "gather_evidence", "judge", "respond", "update_memory", "compact_context"]
+    # 2 个会话工具 + 1 次检索 + 5 × (详情 + 校验) + show_products
+    assert types.count("tool_execution_start") == types.count("tool_execution_end") == 14
+    steps = [e["step"] for e in events if e["type"] == "turn_start"]
+    assert steps == [1, 2, 3, 4, 5, 6] and types.count("turn_end") == 6  # pi：一次模型调用 + 它触发的工具 = 一个 turn
     ends = {e["span"]: i for i, e in enumerate(events) if e["type"] == "tool_execution_end"}
     for i, e in enumerate(events):
         if e["type"] == "tool_execution_start":
             assert i < ends[e["span"]]
     assert {e["trace_id"] for e in events} == {"req-ev"}
-    judge = next(e for e in events if e["type"] == "node_end" and e["node"] == "judge")
-    assert judge["summary"]["route"] == "recommend"
+    detail_step = next(e for e in events if e["type"] == "turn_end" and e["node"] == "step-3")
+    assert detail_step["tool_results"] == [True] * 5
     assert events[-1]["response"]["products"][0]["ord"] == 1
 
 
@@ -193,7 +195,9 @@ def test_turn_entry_records_deltas_and_tool_calls():
     agent.chat(ChatRequest(user_id="u", query="有没有更便宜的", thread_id="t"))
     turn = agent.log("u", "t")[-1]
     assert turn["skill"] == "budget_refine" and [d["source"] for d in turn["deltas"]] == ["user", "relative"]
-    assert turn["tool_calls"][0]["tool"] == "search_products" and all(t["ok"] for t in turn["tool_calls"])
+    tools = [t["tool"] for t in turn["tool_calls"]]
+    assert tools[:4] == ["update_shopping_state", "update_shopping_state", "load_skill", "search_products"]
+    assert all(t["ok"] for t in turn["tool_calls"])
 
 
 def test_session_log_on_disk_and_trajectory_export(tmp_path):
@@ -205,7 +209,8 @@ def test_session_log_on_disk_and_trajectory_export(tmp_path):
     assert "t.jsonl" in files and len(files) == 2
     trajs = {t["thread_id"]: t for t in to_trajectories(load_dir(tmp_path))}
     assert [t["skill"] for t in trajs["t"]["turns"]] == ["product_discovery", "product_detail"]
-    assert trajs["t"]["turns"][1]["tool_calls"][0]["tool"] == "get_product_detail"
+    tools = [c["tool"] for c in trajs["t"]["turns"][1]["tool_calls"]]
+    assert tools == ["update_shopping_state", "load_skill", "get_product_detail", "verify_evidence"]
 
 
 def test_log_endpoint():

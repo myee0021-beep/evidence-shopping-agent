@@ -1,7 +1,7 @@
-"""运行时上下文：用 contextvars 在调用链里传递 trace_id / 轮次 / 节点 / skill / span。
+"""运行时上下文：用 contextvars 在调用链里传递 trace_id / 轮次 / 步骤 / skill / span / 会话。
 
 为什么不用全局变量，也不用 threading.local：
-- 一个节点里会用 asyncio.gather 并行发起多个 tool 调用，这些协程跑在同一个线程里，
+- 主循环的一步里会用 asyncio.gather 并行执行多个 tool 调用，这些协程跑在同一个线程里，
   threading.local 区分不出它们；
 - 服务端同时处理多个请求，全局变量会串号。
 
@@ -14,8 +14,8 @@ ContextVar 在 asyncio 里的语义（tests/test_async_tools.py 里有对应的�
 4. 线程不会自动继承 Context：asyncio.to_thread 内部会 copy_context().run()，
    自己用 ThreadPoolExecutor / threading.Thread 时要手动 ctx.run(...)。
 
-框架边界（LangGraph 节点可能跑在别的线程里）不依赖 contextvars 隐式传递：
-trace_id 通过 RunnableConfig 显式传进来，由 harness.guarded() 在节点入口重新 set。
+进程边界（HTTP 请求）不依赖 contextvars 隐式传递：trace_id 由服务层从 X-Request-ID 显式传给
+loop.AgentRuntime.run_turn()，在每轮入口 set；主循环每一步再 set 自己的步骤名、span 和 tool 白名单。
 """
 
 from __future__ import annotations
@@ -125,3 +125,8 @@ async def emit(event_type: str, **data: Any) -> None:
     r = sink(event)
     if asyncio.iscoroutine(r):
         await r
+
+
+# 当前这一轮的会话状态（dict）。会话工具和内置钩子从这里读写。
+# 放在 contextvar 里而不是 ToolContext 上：服务端同时跑多个会话，ToolContext 是共享的。
+session_var: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar("session", default=None)

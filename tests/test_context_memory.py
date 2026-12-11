@@ -1,8 +1,7 @@
 from dataclasses import replace
 
 import pytest
-from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.store.memory import InMemoryStore
+from shopping_agent.store import KVStore
 
 from shopping_agent.agent_memory import LayeredMemory
 from shopping_agent.agent_memory.search import hybrid_search, rrf, tokenize
@@ -18,7 +17,7 @@ from shopping_agent.context import (
     safe_cut_index,
     unpaired_tool_messages,
 )
-from shopping_agent.harness import build_agent
+from shopping_agent.loop import build_agent
 
 SETTINGS = load_settings()
 CATALOG = load_catalog(SETTINGS.catalog_path)
@@ -72,13 +71,13 @@ def test_single_turn_cannot_be_cut():
 
 
 def test_noop_under_budget():
-    archive = ArchiveStore(InMemoryStore())
+    archive = ArchiveStore(KVStore())
     res = compact(history(2), budget=10_000, pinned_tokens=50, archive=archive, caller=ME)
     assert res.status == "noop" and not res.changed
 
 
 def test_compact_archives_then_summarizes_and_recalls():
-    archive = ArchiveStore(InMemoryStore())
+    archive = ArchiveStore(KVStore())
     msgs = history(12)
     res = compact(msgs, budget=300, pinned_tokens=50, archive=archive, caller=ME)
     assert res.status == "compacted" and res.tokens_after < res.tokens_before
@@ -92,7 +91,7 @@ def test_compact_archives_then_summarizes_and_recalls():
 
 
 def test_incremental_summary_accumulates_refs():
-    archive = ArchiveStore(InMemoryStore())
+    archive = ArchiveStore(KVStore())
     msgs = history(12)
     first = compact(msgs, budget=300, pinned_tokens=50, archive=archive, caller=ME)
     more = first.messages + history(20)[len(history(12)) :]
@@ -102,7 +101,7 @@ def test_incremental_summary_accumulates_refs():
 
 
 def test_large_tool_result_is_offloaded_first():
-    archive = ArchiveStore(InMemoryStore())
+    archive = ArchiveStore(KVStore())
     msgs = turn(1, tool_chars=2500)
     res = compact(msgs, budget=1500, pinned_tokens=0, archive=archive, caller=ME)
     tool = next(m for m in res.messages if m["role"] == "tool")
@@ -114,7 +113,7 @@ def test_summary_failure_marks_gap_and_keeps_ref():
     def broken(prev, head):
         raise TimeoutError("llm timeout")
 
-    archive = ArchiveStore(InMemoryStore())
+    archive = ArchiveStore(KVStore())
     res = compact(history(12), budget=300, pinned_tokens=50, archive=archive, caller=ME, summarizer=broken)
     assert res.status == "summary_failed"
     assert "摘要生成失败" in res.messages[0]["content"] and res.messages[0]["refs"][0] in res.messages[0]["content"]
@@ -126,7 +125,7 @@ def test_archive_failure_stops_trimming():
             raise ConnectionError("store down")
 
     msgs = history(12)
-    res = compact(msgs, budget=300, pinned_tokens=50, archive=Down(InMemoryStore()), caller=ME)
+    res = compact(msgs, budget=300, pinned_tokens=50, archive=Down(KVStore()), caller=ME)
     assert res.status == "archive_failed" and res.messages == msgs
     with pytest.raises(ContextOverflowError):
         build_window([], res.messages, budget=300)
@@ -136,7 +135,7 @@ def test_archive_failure_stops_trimming():
 
 
 def test_recall_permissions():
-    archive = ArchiveStore(InMemoryStore())
+    archive = ArchiveStore(KVStore())
     ref = archive.put(ME, "history", "secret")
     assert recall_context(archive, ME, ref)["ok"]
     assert not recall_context(archive, Caller("u1", "other_thread"), ref)["ok"]
@@ -165,7 +164,7 @@ def diff_of(c):
 
 
 def test_one_off_fact_stays_in_session():
-    mem = LayeredMemory(InMemoryStore())
+    mem = LayeredMemory(KVStore())
     c = {"category": "跑鞋", "brands_exclude": ["耐克"]}
     res = mem.record_turn(Caller("u", "a"), "这次给我爸买跑鞋，不要耐克", diff_of(c), c, 1)
     assert res["facts"][0]["scope"] == "session"
@@ -174,7 +173,7 @@ def test_one_off_fact_stays_in_session():
 
 
 def test_confirmation_threshold_and_supersede():
-    mem = LayeredMemory(InMemoryStore())
+    mem = LayeredMemory(KVStore())
     c = {"category": "蓝牙耳机", "budget_max": 500}
     mem.record_turn(Caller("u", "a"), "500以内的耳机", diff_of(c), c, 1)
     assert mem.profile(Caller("u", "a"))["budgets"] == {}  # 只说过一次
@@ -191,7 +190,7 @@ def test_confirmation_threshold_and_supersede():
 
 
 def test_include_overrides_dislike():
-    mem = LayeredMemory(InMemoryStore())
+    mem = LayeredMemory(KVStore())
     c = {"category": "蓝牙耳机", "brands_exclude": ["小米"]}
     mem.record_turn(ME, "耳机不要小米", diff_of(c), c, 1)
     assert mem.profile(ME)["brand_dislikes"] == {"蓝牙耳机": ["小米"]}
@@ -209,7 +208,7 @@ def ask(agent, text, thread="t", user="u"):
 
 def test_long_dialogue_compacts_but_keeps_constraints():
     settings = replace(SETTINGS, context_budget_tokens=800)
-    agent = build_agent(CATALOG, settings, InMemoryStore(), InMemorySaver())
+    agent = build_agent(CATALOG, settings, KVStore(), None)
     out = ask(agent, "想买个500以内的蓝牙耳机，不要小米")
     statuses = []
     for _ in range(8):
@@ -226,14 +225,14 @@ def test_long_dialogue_compacts_but_keeps_constraints():
 
 
 def test_one_off_request_does_not_leak_across_sessions():
-    agent = build_agent(CATALOG, SETTINGS, InMemoryStore(), InMemorySaver())
+    agent = build_agent(CATALOG, SETTINGS, KVStore(), None)
     ask(agent, "这次给我爸买耳机，不要小米", thread="a", user="u9")
     out = ask(agent, "看看耳机", thread="b", user="u9")
     assert out["constraints"]["brands_exclude"] == []
 
 
 def test_constraint_diff_in_trace():
-    agent = build_agent(CATALOG, SETTINGS, InMemoryStore(), InMemorySaver())
+    agent = build_agent(CATALOG, SETTINGS, KVStore(), None)
     ask(agent, "500以内的蓝牙耳机")
     out = ask(agent, "不要小米")
     assert out["constraint_diff"]["added"] == {"brands_exclude": ["小米"]}

@@ -1,7 +1,7 @@
 """会话日志：追加写的 JSONL，每条记录有 id 和 parent_id，组成一棵树（参考 pi 的 session 文件格式）。
 
-和 checkpointer 的分工：
-- checkpointer 存“当前状态”，给执行图续跑用，会被上下文压缩改写；
+和会话状态存储（store.SessionStore）的分工：
+- SessionStore 存“当前状态”，给主循环续聊和分叉用，会被上下文压缩改写；
 - 会话日志存“发生过什么”，只追加、不修改：每轮的原话、回复、skill、路由、约束 delta、调用过的 tool。
   用来回放、审计、分叉，也可以导出成轨迹数据（参考 pi 把会话公开成数据集来改进模型）。
 
@@ -75,7 +75,7 @@ def turn_entry(out: dict[str, Any], request_id: str, query: str) -> dict[str, An
     """从一轮执行的最终状态里抽出要记录的内容。"""
     turn = out.get("turn", 0)
     events = [e for e in out.get("trace", []) if e.get("turn") == turn]
-    understand = next((e for e in events if e.get("node") == "understand" and e["type"] == "node"), {})
+    summary = next((e for e in events if e["type"] == "turn"), {})
     route = out.get("route")
     return {
         "type": "turn",
@@ -85,7 +85,7 @@ def turn_entry(out: dict[str, Any], request_id: str, query: str) -> dict[str, An
         "assistant": out.get("response", ""),
         "skill": out.get("skill"),
         "route": route,
-        "deltas": understand.get("deltas", []),
+        "deltas": summary.get("deltas", []),
         "constraints": out.get("constraints", {}),
         "products": out.get("shown", []) if route in ("recommend", "caveat") else out.get("focus", []),
         "tool_calls": [

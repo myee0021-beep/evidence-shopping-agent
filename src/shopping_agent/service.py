@@ -1,15 +1,15 @@
-"""对外的服务层：把 LangGraph 执行图包成一个有明确输入输出的接口。
+"""对外的服务层：把主循环（loop.AgentRuntime）包成一个有明确输入输出的接口。
 
 接入方式只有一种：**HTTP API**（server.py）。Python SDK（client.py）是 HTTP 的薄封装，
 CLI 和单测直接用这里的 ShoppingAgent，走的是同一份逻辑。
 
-    平台 / 前端 --HTTP--> server.py --> ShoppingAgent.achat() --> LangGraph 执行图 --> tools --> 下游服务
+    平台 / 前端 --HTTP--> server.py --> ShoppingAgent.achat() --> 主循环（模型 + 工具 + 钩子） --> 下游服务
     Python 调用方 --> client.py --HTTP--> （同上）
 
 服务层负责执行图之外、但上线必须有的几件事：
 - **会话归属**：thread_id 第一次使用时绑定 user_id，别人拿着同一个 thread_id 读写会被拒绝；
 - **同一会话串行**：同一个 thread_id 的两个请求同时到达时排队执行。否则两个请求读到同一份
-  checkpoint，各自合并完再写回，后写的会覆盖先写的那一轮（丢失更新）；
+  会话快照，各自合并完再写回，后写的会覆盖先写的那一轮（丢失更新）；
 - **幂等**：客户端重试时带同一个 request_id，服务端直接返回上次的结果，不会把一轮对话执行两次；
 - **响应契约**：只返回前端需要的字段（商品卡片、说明、路由），trace 只在 debug 时返回；
 - **事件流**（参考 pi-agent-core）：astream() 把执行过程中的事件实时推出去，供 SSE 接口使用；
@@ -23,16 +23,15 @@ import uuid
 from collections import OrderedDict, defaultdict
 from typing import Any, AsyncIterator
 
-from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.store.memory import InMemoryStore
 from pydantic import BaseModel, Field
 
 from .catalog import Catalog, load_catalog
 from .config import Settings, load_settings
 from .evidence import describe_issues
 from . import tracing
-from .harness import build_agent
+from .loop import AgentHooks, build_agent
 from .sessions import SessionLog, turn_entry
+from .store import KVStore, SessionStore
 from .skills import SKILLS
 from .tools import TOOLS, ToolHooks
 
@@ -78,22 +77,26 @@ class ShoppingAgent:
         self,
         settings: Settings | None = None,
         catalog: Catalog | None = None,
-        store: Any = None,
-        checkpointer: Any = None,
+        store: KVStore | None = None,
+        state_store: SessionStore | None = None,
         parser: Any = None,
         idempotency_cache_size: int = 1024,
         hooks: ToolHooks | None = None,
         sessions: SessionLog | None = None,
+        model: Any = None,
+        agent_hooks: AgentHooks | None = None,
     ):
         self.settings = settings or load_settings()
         self.catalog = catalog or load_catalog(self.settings.catalog_path)
-        self.graph = build_agent(
+        self.agent = build_agent(
             self.catalog,
             self.settings,
-            store or InMemoryStore(),
-            checkpointer or InMemorySaver(),
+            store,
+            state_store,
             parser,
             hooks=hooks,
+            agent_hooks=agent_hooks,
+            model=model,
         )
         self.sessions = sessions or SessionLog(self.settings.session_dir)
         # 生产环境这两张表放在 Redis / 数据库里，和 checkpoint 一起按 thread_id 存
@@ -133,7 +136,7 @@ class ShoppingAgent:
                 if key in self._responses:  # 客户端重试：同一个 request_id 只执行一次
                     resp = self._responses[key]
                 else:
-                    out = await self.graph.ainvoke({"user_id": req.user_id, "query": req.query}, self._config(thread_id, request_id))
+                    out = await self.agent.ainvoke({"user_id": req.user_id, "query": req.query}, self._config(thread_id, request_id))
                     self.sessions.append(thread_id, turn_entry(out, request_id, req.query))
                     resp = self._to_response(out, thread_id, request_id, debug)
                     self._remember(key, resp)
@@ -144,7 +147,7 @@ class ShoppingAgent:
         """边执行边推事件。最后一条是 agent_end（带完整响应）或 error。
 
         做法：把 queue.put_nowait 放进 tracing.sink_var，再 create_task 跑 achat。
-        Task 创建时复制当前 Context，所以执行图里每个节点、每次 tool 调用 emit 的事件都进这个队列。
+        Task 创建时复制当前 Context，所以主循环的每一步、每次 tool 调用 emit 的事件都进这个队列。
         """
         request_id = request_id or uuid.uuid4().hex
         self._bind(req.user_id, req.thread_id)  # 会话不属于这个用户：在开始推流之前就抛出
@@ -177,7 +180,7 @@ class ShoppingAgent:
         """同步版本，给 CLI 和脚本用（单用户，不做并发控制，不推事件）。"""
         request_id = request_id or uuid.uuid4().hex
         thread_id = self._bind(req.user_id, req.thread_id)
-        out = self.graph.invoke({"user_id": req.user_id, "query": req.query}, self._config(thread_id, request_id))
+        out = self.agent.invoke({"user_id": req.user_id, "query": req.query}, self._config(thread_id, request_id))
         self.sessions.append(thread_id, turn_entry(out, request_id, req.query))
         return self._to_response(out, thread_id, request_id, debug)
 
@@ -187,19 +190,12 @@ class ShoppingAgent:
         """从第 turn 轮结束时的状态分出一个新会话（参考 pi 的 /fork）。
 
         原会话不受影响。新会话继承那一轮的约束、展示快照和对话历史，下一轮从 turn + 1 开始。
-        实现：在 checkpoint 历史里找到“第 turn 轮跑完”的那个快照（values.turn == turn 且没有待执行节点），
-        把它的状态写进新 thread_id。
+        会话状态存储每一轮结束都存一份快照，取出第 turn 轮的那份，写到新的 thread_id 下。
         """
         self._check_owner(user_id, thread_id)
-        snap = next(
-            (h for h in self.graph.get_state_history({"configurable": {"thread_id": thread_id}})
-             if not h.next and h.values.get("turn") == turn),
-            None,
-        )
-        if snap is None:
-            raise ForkError(f"turn {turn} not found in thread {thread_id}")
         new_id = uuid.uuid4().hex[:12]
-        self.graph.update_state({"configurable": {"thread_id": new_id}}, dict(snap.values), as_node="compact_context")
+        if not self.agent.fork(thread_id, turn, new_id):
+            raise ForkError(f"turn {turn} not found in thread {thread_id}")
         self._owners[new_id] = user_id
         # 在完整路径里找：分叉出来的会话再分叉时，那一轮可能记在祖先会话里
         parent = next((e for e in reversed(self.sessions.path(thread_id)) if e["type"] == "turn" and e["turn"] == turn), None)
@@ -217,7 +213,7 @@ class ShoppingAgent:
 
     def state(self, user_id: str, thread_id: str) -> dict[str, Any]:
         self._check_owner(user_id, thread_id)
-        v = self.graph.get_state({"configurable": {"thread_id": thread_id}}).values
+        v = self.agent.state(thread_id)
         return {
             "thread_id": thread_id,
             "turn": v.get("turn", 0),

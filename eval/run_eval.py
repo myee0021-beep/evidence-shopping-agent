@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 import json
 import sys
 import time
@@ -25,14 +26,13 @@ from statistics import mean, median
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from langgraph.checkpoint.memory import InMemorySaver  # noqa: E402
-from langgraph.store.memory import InMemoryStore  # noqa: E402
+from shopping_agent.store import KVStore  # noqa: E402
 
 from shopping_agent.catalog import load_catalog  # noqa: E402
 from shopping_agent.cli import make_parser  # noqa: E402
 from shopping_agent.config import load_settings  # noqa: E402
 from shopping_agent.context import count_tokens  # noqa: E402
-from shopping_agent.harness import build_agent, pinned_state  # noqa: E402
+from shopping_agent.loop import build_agent, pinned_state  # noqa: E402
 from shopping_agent.trace import attribute, turn_events  # noqa: E402
 
 
@@ -85,6 +85,14 @@ def run(args) -> dict:
 
             parser = HybridParser(parser)
     ablate = frozenset(x for x in (getattr(args, "ablate", "") or "").split(",") if x)
+    # 驱动主循环的模型：默认规则策略；--model llm 用大模型（需要 LLM_API_KEY）
+    model = None
+    if getattr(args, "model", "rules") == "llm":
+        from shopping_agent.cli import make_model
+
+        model = make_model(replace(settings, agent_model="llm"))
+        if model is None:
+            raise SystemExit("--model llm 需要设置 LLM_API_KEY")
     lines = (ROOT / "eval" / args.cases).read_text(encoding="utf-8").splitlines()
     cases = [json.loads(line) for line in lines if line.strip()]
 
@@ -98,7 +106,7 @@ def run(args) -> dict:
 
     for run_idx in range(args.k):
         for case in cases:
-            agent = build_agent(catalog, settings, InMemoryStore(), InMemorySaver(), parser, ablate=ablate)
+            agent = build_agent(catalog, settings, KVStore(), None, parser, ablate=ablate, model=model)
             user = case.get("user_id", "eval_user")
             prev_top_price = None
             case_ok = True
@@ -113,8 +121,10 @@ def run(args) -> dict:
                 exp = turn.get("expect", {})
                 events = turn_events(out["trace"], out["turn"])
                 for e in events:
-                    if e["type"] == "node":
-                        node_lat[e["node"]].append(e["latency_ms"])
+                    if e["type"] == "step":
+                        node_lat["model_step"].append(e["latency_ms"])
+                    elif e["type"] == "tool":
+                        node_lat[f"tool:{e['tool']}"].append(e["latency_ms"])
                 fails = []
 
                 if "route" in exp:
@@ -190,6 +200,7 @@ def run(args) -> dict:
     summary = {
         "case_file": args.cases,
         "parser": type(parser).__name__ if parser else "rules",
+        "model": model.name if model else "rules",
         "ablate": sorted(ablate),
         "k": args.k,
         "cases": len(cases),
@@ -209,7 +220,7 @@ def run(args) -> dict:
         "latency_ms": {
             "end_to_end_p50": round(median(e2e_lat), 2),
             "end_to_end_p95": round(p95(e2e_lat), 2),
-            "per_node_p50": {k: round(median(v), 3) for k, v in node_lat.items()},
+            "per_component_p50": {k: round(median(v), 3) for k, v in node_lat.items()},
         },
         "cost": {
             "avg_window_tokens": round(mean(window_tokens)) if window_tokens else 0,
@@ -244,5 +255,6 @@ if __name__ == "__main__":
     ap.add_argument("--cases", default="cases.jsonl", help="eval/ 下的用例文件，如 cases_hard.jsonl")
     ap.add_argument("--hybrid", action="store_true", help="规则优先、搞不定才调 LLM（需要 LLM_API_KEY）")
     ap.add_argument("--ablate", default="", help="逗号分隔：state,evidence,replan,memory")
+    ap.add_argument("--model", default="rules", choices=["rules", "llm"], help="驱动主循环的模型")
     s = run(ap.parse_args())
     print(json.dumps(s, ensure_ascii=False, indent=2))

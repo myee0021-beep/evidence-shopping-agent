@@ -1,10 +1,9 @@
-from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.store.memory import InMemoryStore
+from shopping_agent.store import KVStore
 
 from shopping_agent.catalog import load_catalog
 from shopping_agent.config import load_settings
 from shopping_agent.evidence import build_evidence
-from shopping_agent.harness import build_agent
+from shopping_agent.loop import build_agent
 from shopping_agent.tools import TOOLS, ToolContext, call_tool
 from shopping_agent.understanding import TurnParse, merge_constraints, rule_parse
 
@@ -14,7 +13,7 @@ CTX = ToolContext(CATALOG, SETTINGS)
 
 
 def make_agent():
-    return build_agent(CATALOG, SETTINGS, InMemoryStore(), InMemorySaver())
+    return build_agent(CATALOG, SETTINGS, KVStore(), None)
 
 
 def ask(agent, text, thread="t", user="u"):
@@ -110,7 +109,7 @@ def test_profile_memory_across_threads():
 
 
 def test_node_exception_is_contained(monkeypatch):
-    import shopping_agent.harness as h
+    import shopping_agent.loop as h
 
     def boom(*a, **k):
         raise RuntimeError("search service down")
@@ -125,7 +124,7 @@ def test_profile_is_category_scoped():
     from shopping_agent.agent_memory import LayeredMemory
     from shopping_agent.archive import Caller
 
-    mem = LayeredMemory(InMemoryStore())
+    mem = LayeredMemory(KVStore())
     c = {"category": "手机", "brands_exclude": ["小米"], "budget_max": 3000}
     diff = {"added": c, "changed": {}, "removed": []}
     for thread in ("a", "b"):  # 预算要确认 2 次才进画像

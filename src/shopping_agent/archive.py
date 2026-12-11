@@ -4,7 +4,7 @@
 - 压缩时被切掉的历史 -> 归档，摘要里带 ref_id，需要时 recall_context(ref_id) 取回；
 - 每轮用户原话 -> 归档，L1 事实的 source_ref 指向这里，任何一条记忆都能追溯到原话。
 
-存在 LangGraph Store 里，key 空间是 ("archive", tenant, user_id)。读取时做权限校验：
+存在 store.KVStore 里，key 空间是 ("archive", tenant, user_id)。读取时做权限校验：
 - 不同租户、不同用户的归档互相不可见；
 - visibility="session" 的记录（压缩归档、工具结果）只有同一个会话能读；
 - visibility="user" 的记录（用户原话）同一用户跨会话可读，用于长期记忆溯源。
@@ -17,8 +17,8 @@ import time
 import uuid
 from dataclasses import dataclass
 from typing import Any, Literal
+from .store import KVStore
 
-from langgraph.store.base import BaseStore
 
 Visibility = Literal["session", "user"]
 
@@ -39,7 +39,7 @@ class Caller:
 
 
 class ArchiveStore:
-    def __init__(self, store: BaseStore):
+    def __init__(self, store: KVStore):
         self.store = store
 
     @staticmethod

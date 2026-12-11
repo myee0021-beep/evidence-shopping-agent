@@ -5,13 +5,13 @@
 | 动作 | 解决什么 | 判断依据 | 谁来做 |
 | --- | --- | --- | --- |
 | Retry | 下游**暂时**不可用 | tool 返回 timeout / unavailable，且 tool 是只读的 | tool 网关（tools.acall_tool） |
-| Re-plan | 条件**太严**，找不到商品 | 检索和证据都成功了，但没有可推荐的商品，且还有软约束可放宽 | judge -> replan 节点 |
-| Clarify | 信息**不够**，没法动手 | 没有品类；“第二个”指不到商品 | skill 选择阶段（skills.select_skill） |
-| Fallback | 以上都做不了 | 服务重试后仍失败；或硬约束下确实没有商品 | judge -> respond |
+| Re-plan | 条件**太严**，找不到商品 | 检索和证据都成功了，但没有可推荐的商品，且还有软约束可放宽 | 模型（规则策略按 decide() 的结论）重新检索 |
+| Clarify | 信息**不够**，没法动手 | 没有品类；“第二个”指不到商品 | 选 skill 时（规则策略用 skills.select_skill，大模型读 SKILL.md 的 description） |
+| Fallback | 以上都做不了 | 服务重试后仍失败；或硬约束下确实没有商品 | 模型给最终回复；路由由 render.classify_outcome 判定 |
 
 最容易混的是 Retry 和 Re-plan：服务挂了的时候候选池也是空的，看起来和“条件太严”一样。
 如果按空结果去放宽约束，会对用户说“没有符合条件的商品”，这是错误信息，也违背了
-“硬约束不自动放宽”的原则（见 docs/bad_cases.md 的 Bad Case 1）。所以 judge 先看
+“硬约束不自动放宽”的原则（见 docs/bad_cases.md 的 Bad Case 1）。所以 decide() 先看
 本轮 tool 有没有失败，再看结果是不是空的。
 """
 
@@ -65,7 +65,7 @@ class Action(str, Enum):
 
 @dataclass(frozen=True)
 class Situation:
-    """judge 做决定时看的全部信息。都来自结构化状态，不调用模型。"""
+    """规则策略做决定时看的全部信息。都来自结构化状态（PostToolUse 钩子记录的候选、证据、失败）。"""
 
     skill: str
     usable: int  # 证据层校验通过、可以推荐的商品数

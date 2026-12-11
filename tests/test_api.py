@@ -71,7 +71,10 @@ def test_validation_errors(http):
 
 def test_tools_and_skills_endpoints(http):
     tools = [t["function"]["name"] for t in http.get("/v1/tools").json()]
-    assert tools == ["search_products", "filter_by_attributes", "get_product_detail", "verify_evidence", "compare_products"]
+    assert tools == [
+        "search_products", "filter_by_attributes", "get_product_detail", "verify_evidence", "compare_products",  # Product Discovery
+        "update_shopping_state", "load_skill", "show_products",  # 会话工具
+    ]
     skills = http.get("/v1/skills").json()
     assert len(skills) == 6 and skills[-1]["name"] == "clarify_need"
 

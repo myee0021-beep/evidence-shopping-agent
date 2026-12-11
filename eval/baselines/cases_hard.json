@@ -17,22 +17,21 @@
     "稳定性 pass^1": 0.0
   },
   "latency_ms": {
-    "end_to_end_p50": 17.83,
-    "end_to_end_p95": 22.17,
-    "per_node_p50": {
-      "understand": 0.18,
-      "retrieve": 0.41,
-      "gather_evidence": 4.76,
-      "judge": 0.06,
-      "respond": 0.07,
-      "update_memory": 0.25,
-      "compact_context": 0.125,
-      "replan": 0.01
+    "end_to_end_p50": 1.92,
+    "end_to_end_p95": 2.31,
+    "per_component_p50": {
+      "model_step": 0.03,
+      "tool:update_shopping_state": 0.075,
+      "tool:load_skill": 0.02,
+      "tool:search_products": 0.05,
+      "tool:get_product_detail": 0.03,
+      "tool:verify_evidence": 0.02,
+      "tool:show_products": 0.07
     }
   },
   "cost": {
-    "avg_window_tokens": 293,
-    "max_window_tokens": 412,
+    "avg_window_tokens": 740,
+    "max_window_tokens": 859,
     "compactions": 0,
     "llm_usage": {}
   },

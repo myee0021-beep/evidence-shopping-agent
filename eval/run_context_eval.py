@@ -24,21 +24,20 @@ from statistics import mean
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from langgraph.checkpoint.memory import InMemorySaver  # noqa: E402
-from langgraph.store.memory import InMemoryStore  # noqa: E402
+from shopping_agent.store import KVStore  # noqa: E402
 
 from shopping_agent.archive import ArchiveStore, Caller  # noqa: E402
 from shopping_agent.catalog import load_catalog  # noqa: E402
 from shopping_agent.config import load_settings  # noqa: E402
 from shopping_agent.context import compact, count_tokens, turn_starts  # noqa: E402
-from shopping_agent.harness import build_agent, pinned_state  # noqa: E402
+from shopping_agent.loop import build_agent, pinned_state  # noqa: E402
 
 SCRIPT = ["想买个500以内的蓝牙耳机，不要小米", "第一个怎么样", "第二个和第三个对比一下", "要降噪的", "第二个怎么样"]
 
 
 def dialogue(n_turns: int, settings, catalog):
     """返回 (逐轮的完整消息历史, 最后一轮的 state)。"""
-    agent = build_agent(catalog, settings, InMemoryStore(), InMemorySaver())
+    agent = build_agent(catalog, settings, KVStore(), None)
     msgs, out = [], None
     for i in range(n_turns):
         q = SCRIPT[i % len(SCRIPT)] if i < len(SCRIPT) else SCRIPT[1 + i % (len(SCRIPT) - 1)]
@@ -61,7 +60,7 @@ def has_constraints(window_text: str) -> bool:
 def run(n_turns: int, budget: int) -> dict:
     settings = load_settings()
     catalog = load_catalog(settings.catalog_path)
-    archive = ArchiveStore(InMemoryStore())
+    archive = ArchiveStore(KVStore())
     caller = Caller("u", "t")
 
     fixed_tokens, budget_tokens = [], []

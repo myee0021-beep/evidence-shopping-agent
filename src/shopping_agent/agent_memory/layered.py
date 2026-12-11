@@ -10,7 +10,7 @@
 - 不做不可逆压缩：L3 每个字段都记着来自哪些 L1 事实，L1 记着来自哪条 L0 原话；
 - 不做 Mermaid 任务画布：购物链路是固定的几步，结构化 AgentState 已经承担了“导航”的作用。
 
-存储全部走 LangGraph Store，本地用内存，生产可以换成 Redis / Postgres Store。
+存储全部走 store.KVStore，本地用内存，生产可以换成 Redis / Postgres。
 """
 
 from __future__ import annotations
@@ -19,16 +19,16 @@ import time
 import uuid
 from typing import Any
 
-from langgraph.store.base import BaseStore
 
 from ..archive import ArchiveStore, Caller
 from ..memory import PROFILE_NS
+from ..store import KVStore
 from ..privacy import redact_pii
 from .facts import CONFIRM_THRESHOLD, FactDraft, extract_facts
 from .search import Embedder, hashing_embed, hybrid_search
 
 class LayeredMemory:
-    def __init__(self, store: BaseStore, embed: Embedder = hashing_embed):
+    def __init__(self, store: KVStore, embed: Embedder = hashing_embed):
         self.store = store
         self.archive = ArchiveStore(store)
         self.embed = embed
@@ -68,7 +68,7 @@ class LayeredMemory:
         source_ref = self.archive.put(caller, "utterance", clean, visibility="user", meta={"turn": turn, "pii": pii})
         written = [self._upsert(caller, d, source_ref) for d in drafts]
         profile = self.profile(caller)
-        # 写到 memory.load_profile 读的位置，harness 预填约束时直接读 L3
+        # 写到 memory.load_profile 读的位置，update_shopping_state 预填约束时直接读 L3
         self.store.put(PROFILE_NS, caller.user_id, profile)
         return {"source_ref": source_ref, "facts": written, "profile": profile}
 

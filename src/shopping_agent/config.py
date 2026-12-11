@@ -19,6 +19,11 @@ class Settings:
     top_k: int = 5  # 检索阶段的候选池大小
     show_k: int = 3  # 最终展示给用户的商品数
     max_replans: int = 2
+    max_steps: int = 20  # 主循环一轮最多调几次模型
+    max_stop_retries: int = 1  # Stop 钩子拦下回复后，最多让模型重写几次
+    agent_model: str = "rules"
+    # 一轮结束后清理这一轮的工具调用和结果（先归档到 L0，可用 recall_context 取回），参考 Claude Code 的工具结果清理
+    clear_tool_history: bool = True  # rules：规则策略驱动主循环；llm：大模型驱动（需要 LLM_API_KEY）
     min_confidence: float = 0.75  # 低于该值走“带提示推荐”
     # 上下文预算：固定注入（状态）+ 对话历史超过 budget × 0.8 就压缩，压到约 budget × 0.4
     context_budget_tokens: int = 2000
@@ -41,6 +46,7 @@ def load_settings() -> Settings:
     return Settings(
         redis_url=os.getenv("REDIS_URL") or None,
         session_dir=os.getenv("SESSION_DIR") or None,
+        agent_model=os.getenv("AGENT_MODEL", "rules"),
         llm_api_key=os.getenv("LLM_API_KEY") or None,
         llm_base_url=os.getenv("LLM_BASE_URL") or None,
         llm_model=os.getenv("LLM_MODEL", "qwen-plus"),

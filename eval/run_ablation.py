@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT.parent / "src"))
 
 from run_eval import run  # noqa: E402
 
-from shopping_agent.harness import ABLATIONS  # noqa: E402
+from shopping_agent.loop import ABLATIONS  # noqa: E402
 
 COLS = (
     ("硬约束满足", "硬约束满足率 hard_constraint_satisfaction"),

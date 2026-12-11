@@ -38,7 +38,7 @@ class LLMParser:
         self.model = model
         self.usage = {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0}
 
-    # harness 看到这个标记，会把压缩后的对话窗口（摘要 + 最近几轮）一起传进来
+    # 规则策略看到这个标记，会把压缩后的对话窗口（摘要 + 最近几轮）一起传进来
     wants_history = True
 
     def __call__(

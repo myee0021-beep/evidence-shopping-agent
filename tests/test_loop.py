@@ -1,0 +1,196 @@
+"""主循环（pi / Claude Code 式）：模型可以犯错，循环和钩子要兜住。
+
+ScriptedModel 按预先写好的顺序返回消息，用来模拟大模型的各种行为：
+漏传约束、乱调没加载的工具、推荐超预算的商品、编造价格、返回坏 JSON。
+"""
+
+import json
+import sys
+from dataclasses import replace
+from types import SimpleNamespace
+
+import pytest
+
+from shopping_agent.archive import Caller, recall_context
+from shopping_agent.catalog import load_catalog
+from shopping_agent.config import load_settings
+from shopping_agent.loop import AgentHooks, build_agent
+from shopping_agent.model import AssistantMessage, OpenAIModel, ToolCallRequest
+from shopping_agent.store import KVStore
+
+SETTINGS = replace(load_settings(), tool_backoff_ms=0)
+CATALOG = load_catalog(SETTINGS.catalog_path)
+
+
+class ScriptedModel:
+    name = "scripted"
+
+    def __init__(self, script):
+        self.script = list(script)
+        self.requests = []
+
+    async def complete(self, req):
+        self.requests.append([dict(m) for m in req.messages])  # 存一份当时的快照，之后历史会被清理
+        step = self.script.pop(0)
+        if isinstance(step, str):
+            return AssistantMessage(text=step)
+        return AssistantMessage(tool_calls=[ToolCallRequest(f"c{req.step}_{i}", n, a) for i, (n, a) in enumerate(step)])
+
+
+def run(script, query="想买个500以内的蓝牙耳机，不要小米", **kw):
+    model = ScriptedModel(script)
+    agent = build_agent(CATALOG, SETTINGS, KVStore(), None, model=model, **kw)
+    out = agent.invoke({"user_id": "u", "query": query}, {"configurable": {"thread_id": "t"}})
+    return out, model, agent
+
+
+def tool_results(model, step):
+    """第 step 次请求模型时，它能看到的上一步工具结果。"""
+    return [m for m in model.requests[step - 1] if m["role"] == "tool"]
+
+
+STATE = ("update_shopping_state", {"ops": [
+    {"op": "set", "field": "category", "value": "蓝牙耳机"},
+    {"op": "set", "field": "budget_max", "value": 500},
+    {"op": "add", "field": "brands_exclude", "value": ["小米"]},
+]})
+
+
+def test_no_langgraph_dependency():
+    import shopping_agent.loop  # noqa: F401
+    import shopping_agent.service  # noqa: F401
+
+    assert not any(m == "langgraph" or m.startswith("langgraph.") for m in sys.modules)
+
+
+def test_tools_before_skill_are_forbidden_and_model_sees_why():
+    out, model, _ = run([
+        [STATE, ("search_products", {"category": "蓝牙耳机"})],  # 还没 load_skill 就想检索
+        "想买哪类商品？",
+    ])
+    search = next(e for e in out["trace"] if e.get("tool") == "search_products")
+    assert search["error_kind"] == "forbidden"
+    assert any("not declared by skill None" in m["content"] for m in tool_results(model, 2))  # 拒绝原因回传给模型
+
+
+def test_pre_tool_use_restores_dropped_hard_constraints():
+    out, _, _ = run([
+        [STATE, ("load_skill", {"name": "product_discovery"})],
+        [("search_products", {"category": "手机", "budget_max": 500, "limit": 5})],  # 品类写错、漏了排除品牌
+        "好的",
+    ])
+    search = next(e for e in out["trace"] if e.get("tool") == "search_products")
+    assert search["args"]["category"] == "蓝牙耳机" and search["args"]["brands_exclude"] == ["小米"]
+    assert all(CATALOG[p].brand != "小米" and CATALOG[p].category == "蓝牙耳机" for p in out["candidates"])
+
+
+def test_show_products_gate_rejects_unverified_recommendations():
+    out, model, _ = run([
+        [STATE, ("load_skill", {"name": "product_discovery"})],
+        [("show_products", {"product_ids": ["E12", "E13", "E01", "E03"]})],  # 超预算、缺货、被排除的小米、一个合格的
+        "就这款",
+    ])
+    assert out["shown"] == ["E03"] and out["route"] == "recommend"
+    content = tool_results(model, 3)[-1]["content"]
+    assert "华为 FreeBuds 6i｜499 元" in content
+
+
+def test_stop_hook_rejects_made_up_price_then_model_fixes_it():
+    script = [
+        [STATE, ("load_skill", {"name": "product_discovery"})],
+        [("show_products", {"product_ids": ["E03"]})],
+        "推荐华为 FreeBuds 6i，只要 399 元！",  # 编造价格
+        "推荐华为 FreeBuds 6i，499 元。",
+    ]
+    out, model, _ = run(script)
+    assert out["response"] == "推荐华为 FreeBuds 6i，499 元。"
+    assert any(e["type"] == "hook" and e["hook"] == "Stop" for e in out["trace"])
+    assert model.requests[-1][-1]["name"] == "stop_hook" and "[Stop hook]" in model.requests[-1][-1]["content"]
+    assert [m["role"] for m in out["messages"]] == ["user", "assistant"]  # 被打回的版本和反馈都不留在历史里
+
+
+def test_stop_hook_gives_up_and_uses_safe_template():
+    out, _, _ = run([
+        [STATE, ("load_skill", {"name": "product_discovery"})],
+        [("show_products", {"product_ids": ["E03"]})],
+        "只要 399 元！",
+        "真的只要 299 元！",  # 重写了一次还是编造
+    ])
+    assert "399" not in out["response"] and "299" not in out["response"]
+    assert "华为 FreeBuds 6i｜499 元" in out["response"]  # 退回按证据生成的模板
+
+
+def test_max_steps_ends_with_safe_reply():
+    looping = [[("load_skill", {"name": "clarify_need"})]] * 50
+    out, model, _ = run(looping)
+    assert len(model.requests) == SETTINGS.max_steps
+    assert any(e["type"] == "hook" and e["hook"] == "MaxSteps" for e in out["trace"])
+    assert out["response"]
+
+
+def test_model_exception_is_contained():
+    class Broken:
+        name = "broken"
+
+        async def complete(self, req):
+            raise RuntimeError("provider 500")
+
+    agent = build_agent(CATALOG, SETTINGS, KVStore(), None, model=Broken())
+    out = agent.invoke({"user_id": "u", "query": "500以内的耳机"}, {"configurable": {"thread_id": "t"}})
+    summary = next(e for e in out["trace"] if e["type"] == "turn")
+    assert summary["status"] == "error" and "provider 500" in summary["error"] and out["response"]
+
+
+def test_custom_user_prompt_submit_hook():
+    def no_late_night_orders(state, prompt):
+        return "现在不接受下单相关的请求" if "下单" in prompt else None
+
+    out, model, _ = run(["不会被调用"], query="帮我下单", agent_hooks=AgentHooks(user_prompt_submit=[no_late_night_orders]))
+    assert out["route"] == "guard" and out["response"] == "现在不接受下单相关的请求" and not model.requests
+
+
+def test_tool_history_is_archived_and_cleared_after_the_turn():
+    agent = build_agent(CATALOG, SETTINGS, KVStore(), None)
+    out = agent.invoke({"user_id": "u", "query": "想买个500以内的蓝牙耳机"}, {"configurable": {"thread_id": "t"}})
+    assert [m["role"] for m in out["messages"]] == ["user", "assistant"]  # 工具调用和结果移出了历史
+    ref = out["context"]["tool_history_ref"]
+    got = recall_context(agent.archive, Caller(user_id="u", thread_id="t"), ref_id=ref)
+    assert "search_products" in json.dumps(got, ensure_ascii=False)
+
+
+def test_openai_model_wiring_with_fake_client():
+    """不连网：伪造 OpenAI 客户端，检查消息格式、工具 schema、坏 JSON 的处理。"""
+    sent = []
+
+    def reply(content=None, calls=()):
+        tcs = [SimpleNamespace(id=f"x{i}", function=SimpleNamespace(name=n, arguments=a)) for i, (n, a) in enumerate(calls)]
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content, tool_calls=tcs))], usage=None)
+
+    replies = [
+        reply(calls=[("update_shopping_state", json.dumps({"ops": [{"op": "set", "field": "category", "value": "手机"}]})),
+                     ("load_skill", "{not json")]),
+        reply(calls=[("load_skill", json.dumps({"name": "clarify_need"}))]),
+        reply(content="预算大概多少？"),
+    ]
+
+    class Completions:
+        async def create(self, **kw):
+            sent.append(kw)
+            return replies.pop(0)
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=Completions()))
+    agent = build_agent(CATALOG, SETTINGS, KVStore(), None, model=OpenAIModel(client=client, model="fake"))
+    out = agent.invoke({"user_id": "u", "query": "想换个手机"}, {"configurable": {"thread_id": "t"}})
+    assert out["response"] == "预算大概多少？" and out["constraints"]["category"] == "手机"
+    assert sent[0]["messages"][0]["role"] == "system" and "load_skill" in sent[0]["messages"][0]["content"]
+    assert {t["function"]["name"] for t in sent[0]["tools"]} >= {"search_products", "show_products"}
+    bad = next(m for m in sent[1]["messages"] if m["role"] == "tool" and m["tool_call_id"] == "x1")
+    assert bad["content"].startswith("[invalid_args]") and "name" not in bad  # 坏 JSON 作为错误结果回给模型
+
+
+@pytest.mark.parametrize("q", ["想买个500以内的蓝牙耳机，不要小米", "200以内的机械键盘", "推荐点东西"])
+def test_rule_policy_and_loop_are_deterministic(q):
+    a = build_agent(CATALOG, SETTINGS, KVStore(), None).invoke({"user_id": "u", "query": q}, {"configurable": {"thread_id": "t"}})
+    b = build_agent(CATALOG, SETTINGS, KVStore(), None).invoke({"user_id": "u", "query": q}, {"configurable": {"thread_id": "t"}})
+    strip = lambda o: [(e["type"], e.get("tool"), json.dumps(e.get("args"), sort_keys=True)) for e in o["trace"]]  # noqa: E731
+    assert (a["response"], strip(a)) == (b["response"], strip(b))
