@@ -102,3 +102,26 @@ def run_sync(coro: Coroutine[Any, Any, T]) -> T:
     if "error" in box:
         raise box["error"]
     return box["value"]
+
+
+# ---------- 事件流（参考 pi-agent-core 的事件模型） ----------
+#
+# 调用方（比如 SSE 接口）把一个回调放进 sink_var，执行过程中各处调用 emit() 推事件：
+#   agent_start -> node_start / tool_execution_start / tool_execution_end / node_end ... -> message_end -> agent_end
+# 回调可以是普通函数（如 asyncio.Queue.put_nowait）或协程函数。没有设置回调时 emit 什么都不做。
+# 回调和执行图必须在同一个事件循环里：流式接口只走 ainvoke。
+
+EventSink = Any  # Callable[[dict], None | Awaitable[None]]
+sink_var: contextvars.ContextVar[EventSink | None] = contextvars.ContextVar("event_sink", default=None)
+
+
+async def emit(event_type: str, **data: Any) -> None:
+    sink = sink_var.get()
+    if sink is None:
+        return
+    import time
+
+    event = {"type": event_type, **current(), "ts": round(time.time(), 3), **data}
+    r = sink(event)
+    if asyncio.iscoroutine(r):
+        await r

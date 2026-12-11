@@ -30,6 +30,7 @@ class Settings:
     tool_retries: int = 1
     tool_backoff_ms: float = 20.0
     detail_latency_ms: float = 0.0
+    session_dir: str | None = None  # 会话日志（JSONL）落盘目录；不设只存内存
     redis_url: str | None = None
     llm_api_key: str | None = None
     llm_base_url: str | None = None
@@ -39,6 +40,7 @@ class Settings:
 def load_settings() -> Settings:
     return Settings(
         redis_url=os.getenv("REDIS_URL") or None,
+        session_dir=os.getenv("SESSION_DIR") or None,
         llm_api_key=os.getenv("LLM_API_KEY") or None,
         llm_base_url=os.getenv("LLM_BASE_URL") or None,
         llm_model=os.getenv("LLM_MODEL", "qwen-plus"),

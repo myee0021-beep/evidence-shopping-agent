@@ -9,6 +9,12 @@
         r = c.chat("第一个和第三个对比一下")
         print(c.state())                           # 当前约束和展示快照
 
+        for e in c.stream("有没有更便宜的"):         # SSE：边执行边收事件
+            print(e["type"], e.get("tool", ""))
+
+        c.fork(turn=1)                             # 从第 1 轮分出新会话，之后的 chat 走新会话
+        print(c.log())                             # 完整路径上的会话日志
+
 重试策略（POST /v1/chat 不是天然幂等的，重试要小心）：
 - 每次 chat 生成一个 request_id，重试时复用它，服务端按 (thread_id, request_id) 去重；
 - 只重试连接失败、读超时、502 / 503 / 504，指数退避；
@@ -17,9 +23,10 @@
 
 from __future__ import annotations
 
+import json
 import time
 import uuid
-from typing import Any
+from typing import Any, Iterator
 
 import httpx
 
@@ -74,6 +81,35 @@ class ShoppingAgentClient:
         if tid is None:
             raise ValueError("no thread yet: call chat() first")
         return self._request("GET", f"/v1/threads/{tid}", params={"user_id": self.user_id})
+
+    def stream(self, query: str, thread_id: str | None = None) -> Iterator[dict[str, Any]]:
+        """POST /v1/chat/stream，逐条产出事件。流式请求不自动重试（已经推出去的事件收不回来）。"""
+        body = {"user_id": self.user_id, "query": query, "thread_id": thread_id or self.thread_id}
+        with self._http.stream("POST", "/v1/chat/stream", json=body, headers={"X-Request-ID": uuid.uuid4().hex}) as r:
+            if r.is_error:
+                r.read()
+                raise ShoppingAgentError(r.status_code, r.json().get("detail"))
+            for line in r.iter_lines():
+                if line.startswith("data: "):
+                    event = json.loads(line[len("data: "):])
+                    if event["type"] == "agent_end":
+                        self.thread_id = event["response"]["thread_id"]
+                    yield event
+
+    def fork(self, turn: int, thread_id: str | None = None, switch: bool = True) -> dict[str, Any]:
+        tid = thread_id or self.thread_id
+        if tid is None:
+            raise ValueError("no thread yet: call chat() first")
+        info = self._request("POST", f"/v1/threads/{tid}/fork", json={"user_id": self.user_id, "turn": turn})
+        if switch:
+            self.thread_id = info["thread_id"]
+        return info
+
+    def log(self, thread_id: str | None = None, full_path: bool = True) -> list[dict[str, Any]]:
+        tid = thread_id or self.thread_id
+        if tid is None:
+            raise ValueError("no thread yet: call chat() first")
+        return self._request("GET", f"/v1/threads/{tid}/log", params={"user_id": self.user_id, "full_path": full_path})
 
     def tools(self) -> list[dict[str, Any]]:
         return self._request("GET", "/v1/tools")

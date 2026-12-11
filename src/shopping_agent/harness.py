@@ -54,7 +54,7 @@ from .recovery import Action, Situation, decide
 from .skills import SKILLS, SkillInput, check_registry, select_skill
 from .state import AgentState, ReplaceMessages
 from .state_delta import DeltaOp, StateDelta, apply_delta, delta_from_parse
-from .tools import TOOLS, ToolContext, acall_tool, gather_limited
+from .tools import TOOLS, ToolContext, ToolHooks, acall_tool, gather_limited
 from .understanding import TurnParse, diff_constraints, rule_parse
 
 Parser = Callable[[str, dict[str, Any], list[str]], TurnParse | None]
@@ -89,6 +89,9 @@ NODE_FALLBACK: dict[str, dict[str, Any]] = {
 SYSTEM_PROMPT = "你是一个基于证据做推荐的购物助手。只推荐证据层校验通过的商品，不编造价格和库存。"
 
 SERVICE_DOWN_REPLY = "商品服务暂时不可用（已自动重试），这次没能拿到可靠的商品信息。你的条件我已经记下了，稍后再问我一次就好。"
+
+# node_end 事件里带上的摘要字段（完整内容在 trace 里）
+EVENT_SUMMARY_KEYS = ("skill", "intent", "candidates", "usable", "rejected", "tool_errors", "route", "decision", "reason", "confidence", "relaxed")
 
 # 不调用任何 tool 的节点
 NO_TOOL_NODES = frozenset({"understand", "judge", "replan", "update_memory", "compact_context"})
@@ -136,12 +139,13 @@ def build_agent(
     summarizer: Summarizer = rule_summarize,
     rewriter: Rewriter | None = None,
     ablate: frozenset[str] = frozenset(),
+    hooks: ToolHooks | None = None,
 ):
     unknown = set(ablate) - set(ABLATIONS)
     if unknown:
         raise ValueError(f"unknown ablation: {sorted(unknown)}")
     check_registry(set(TOOLS))
-    ctx = ToolContext(catalog, settings)
+    ctx = ToolContext(catalog, settings, hooks or ToolHooks())
     memory = LayeredMemory(store)
     archive = ArchiveStore(store)
 
@@ -173,6 +177,7 @@ def build_agent(
             span = tracing.new_span_id()
             trace_id = conf.get("request_id") or tracing.trace_id_var.get()
             with tracing.scope(trace_id=trace_id, turn=turn, node=name, skill=skill, span=span, allowed_tools=allowed):
+                await tracing.emit("node_start", span=span)
                 try:
                     out = await fn(state) if inspect.iscoroutinefunction(fn) else fn(state)
                     status, error = "ok", None
@@ -181,7 +186,9 @@ def build_agent(
                     status, error = "error", f"{type(e).__name__}: {e}"
                     if name == "understand":
                         out.update(turn=turn, messages=[{"role": "user", "content": state.get("query", "")}])
-            ms = round((time.perf_counter() - start) * 1000, 2)
+                ms = round((time.perf_counter() - start) * 1000, 2)
+                summary = {k: v for k, v in out.get("_trace", {}).items() if k in EVENT_SUMMARY_KEYS}
+                await tracing.emit("node_end", span=span, status=status, error=error, latency_ms=ms, summary=summary)
             event = {
                 "turn": turn, "node": name, "type": "node", "status": status, "latency_ms": ms,
                 "span": span, "trace_id": trace_id, "skill": skill or out.get("skill"),
@@ -364,7 +371,9 @@ def build_agent(
         targets = state["focus"] if compare_like else state["candidates"]
         constraints = {} if compare_like else _effective(state)
         jobs = [lambda pid=pid: evidence_for(pid, constraints) for pid in targets]
-        if settings.parallel_evidence and len(targets) > 1:
+        # 一批里只要有一个 tool 要求串行，整批就串行（参考 pi 的 executionMode）
+        parallel_ok = all(TOOLS[t].execution_mode == "parallel" for t in ("get_product_detail", "verify_evidence"))
+        if settings.parallel_evidence and parallel_ok and len(targets) > 1:
             # 详情服务是下游 RPC，串行时总耗时 = 候选数 × 单次时延；并行后约等于最慢的一次。
             # 每个子 Task 复制当前 Context，所以 tool 事件能拿到本节点的 span 作为 parent
             results = await gather_limited(jobs, settings.tool_concurrency)
@@ -519,6 +528,7 @@ def build_agent(
                 text, check = candidate, {"ok": True, "rewritten": True}
         elif bad := fact_check(text, allowed):
             check = {"ok": False, "unverified_prices": bad}
+        await tracing.emit("message_end", role="assistant", content=text, route=route)
         snapshot = state.get("shown_snapshot", {})
         if route in ("recommend", "caveat"):
             # 快照：序号 -> 商品 ID 的映射和展示时的价格固定下来，

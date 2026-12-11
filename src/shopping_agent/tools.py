@@ -14,26 +14,31 @@ Product Discovery 一共 5 个 tool（参数和返回值见 docs/tools.md，可�
 | verify_evidence | 价格 / 库存 / 店铺服务 | 是 | 同步计算 |
 | compare_products | 详情 + 证据 | 是 | 同步计算 |
 
-所有调用都经过 acall_tool()（异步）或 call_tool()（同步包装）：
+所有调用都经过 acall_tool()（异步）或 call_tool()（同步包装），顺序参考 pi-agent-core 的 tool 执行流程：
 
-1. **权限**：当前 skill 没声明的 tool 直接拒绝（error_kind=forbidden），不调下游；
-2. **参数**：pydantic 校验，失败直接返回 invalid_args，不调下游，也不重试；
+1. **参数**：pydantic 校验，失败直接返回 invalid_args，不调下游，也不重试；
+2. **before_tool_call 钩子**：任何一个钩子返回拒绝原因就不执行（error_kind=forbidden）。
+   “当前 skill 没声明的 tool 不能调”就是一个内置钩子（skill_allowlist_hook）；
 3. **超时**：异步 tool 用 asyncio.wait_for，超时会真正取消协程。
    以前用线程池 + future.result(timeout)，超时只是不等了，线程还在跑，
    线程池被慢请求占满后连健康的 tool 都会超时（docs/bad_cases.md 的 Bad Case 2）；
 4. **重试**：只有 timeout / unavailable、只有只读 tool 才重试，指数退避 + 抖动（recovery.should_retry）；
-5. **返回**：{"ok", "data" | "error", "error_kind", "latency_ms", "attempts", "event"}，失败不抛异常，
-   交给编排层（recovery.decide）决定重规划、追问还是兜底；
-6. **观测**：每次调用生成一个 span，parent 是当前节点的 span；trace_id、轮次、节点、skill 从 contextvars 读。
+5. **after_tool_call 钩子**：可以改写结果（比如字段脱敏、补充信息）；
+6. **返回**：{"ok", "data" | "error", "error_kind", "content", "latency_ms", "attempts", "event"}，失败不抛异常，
+   交给编排层（recovery.decide）决定重规划、追问还是兜底。
+   和 pi 一样分两份：`data` 是给代码用的结构化结果，`content` 是给模型看的简短文本；
+7. **观测**：每次调用生成一个 span，parent 是当前节点的 span；trace_id、轮次、节点、skill 从 contextvars 读；
+   同时推 tool_execution_start / tool_execution_end 事件（tracing.emit）。
 """
 
 from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 import time
-from dataclasses import dataclass
-from typing import Any, Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Any, Awaitable, Callable, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -48,10 +53,42 @@ class ToolUnavailable(Exception):
     """下游暂时不可用（连接失败、限流、5xx）。可以重试。"""
 
 
+@dataclass(frozen=True)
+class ToolCall:
+    """传给钩子的一次调用。"""
+
+    name: str
+    args: dict[str, Any]
+    skill: str | None
+    node: str
+    idempotent: bool
+
+
+# 返回拒绝原因（str）就不执行；返回 None 放行。可以是普通函数或协程函数
+BeforeHook = Callable[[ToolCall], "str | None | Awaitable[str | None]"]
+# 返回一个 dict 就用它更新结果（比如替换 data / content）；返回 None 不改
+AfterHook = Callable[[ToolCall, dict], "dict | None | Awaitable[dict | None]"]
+
+
+def skill_allowlist_hook(call: ToolCall) -> str | None:
+    """内置钩子：当前 skill 没声明的 tool 不能调。白名单由 harness 放进 contextvars。"""
+    allowed = tracing.allowed_tools_var.get()
+    if allowed is not None and call.name not in allowed:
+        return f"tool {call.name} is not declared by skill {call.skill}"
+    return None
+
+
+@dataclass
+class ToolHooks:
+    before: list[BeforeHook] = field(default_factory=lambda: [skill_allowlist_hook])
+    after: list[AfterHook] = field(default_factory=list)
+
+
 @dataclass
 class ToolContext:
     catalog: Catalog
     settings: Settings
+    hooks: ToolHooks = field(default_factory=ToolHooks)
 
 
 @dataclass
@@ -65,6 +102,10 @@ class Tool:
     # 同步函数里有阻塞 I/O（比如老的同步 SDK）时设为 True，放到线程里跑。
     # 注意：线程里的调用超时后无法取消，只是不再等它，所以下游客户端优先用异步的。
     blocking: bool = False
+    # 一批调用里只要有一个 tool 是 sequential，整批就串行（参考 pi 的 executionMode）。
+    # 加购、下单这类有先后依赖或副作用的 tool 用 sequential
+    execution_mode: Literal["parallel", "sequential"] = "parallel"
+    to_content: Callable[[Any], str] | None = None  # data -> 给模型看的文本；不设就用截断的 JSON
 
     @property
     def is_async(self) -> bool:
@@ -111,6 +152,15 @@ async def _invoke_once(t: Tool, args: BaseModel, ctx: ToolContext, timeout: floa
     return t.fn(args, ctx)  # 纯计算、微秒级，直接调用
 
 
+async def _maybe_await(x: Any) -> Any:
+    return await x if inspect.isawaitable(x) else x
+
+
+def _default_content(data: Any, limit: int = 400) -> str:
+    text = json.dumps(data, ensure_ascii=False, default=str)
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
 async def acall_tool(name: str, args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     start = time.perf_counter()
     s = ctx.settings
@@ -120,27 +170,31 @@ async def acall_tool(name: str, args: dict[str, Any], ctx: ToolContext) -> dict[
     span = tracing.new_span_id()
     token = tracing.span_var.set(span)  # 只影响当前 Task；并行的兄弟调用各有各的 span
     try:
-        allowed = tracing.allowed_tools_var.get()
+        await tracing.emit("tool_execution_start", tool=name, args=args, span=span, parent_span=parent)
         t = TOOLS.get(name)
+        parsed = None
         if t is None:
             result = {"ok": False, "error": f"unknown tool: {name}", "error_kind": ToolErrorKind.UNKNOWN_TOOL}
-        elif allowed is not None and name not in allowed:
-            skill = tracing.skill_var.get()
-            result = {
-                "ok": False,
-                "error": f"tool {name} is not declared by skill {skill}",
-                "error_kind": ToolErrorKind.FORBIDDEN,
-            }
         else:
             try:
                 parsed = t.args_model(**args)
             except ValidationError as e:  # 参数错误重试也没用，直接返回
-                parsed = None
                 result = {
                     "ok": False,
                     "error": f"invalid args: {e.errors()[0]['msg']}",
                     "error_kind": ToolErrorKind.INVALID_ARGS,
                 }
+        call = ToolCall(name, args, tracing.skill_var.get(), tracing.node_var.get(), t.idempotent if t else True)
+        if parsed is not None:
+            for hook in ctx.hooks.before:
+                try:
+                    reason = await _maybe_await(hook(call))
+                except Exception as e:  # noqa: BLE001 - 钩子自己出错也不执行 tool
+                    reason = f"before_tool_call hook failed: {type(e).__name__}: {e}"
+                if reason:
+                    parsed = None
+                    result = {"ok": False, "error": reason, "error_kind": ToolErrorKind.FORBIDDEN}
+                    break
             if parsed is not None:
                 max_attempts = 1 + (s.tool_retries if t.idempotent else 0)
                 timeout = s.tool_timeout_ms / 1000
@@ -157,11 +211,26 @@ async def acall_tool(name: str, args: dict[str, Any], ctx: ToolContext) -> dict[
                         if not should_retry(kind, t.idempotent, attempts, max_attempts):
                             break
                         await asyncio.sleep(backoff_ms(attempts, s.tool_backoff_ms) / 1000)
+                for hook in ctx.hooks.after:
+                    patch = await _maybe_await(hook(call, dict(result)))
+                    if patch:
+                        result.update(patch)
+        if "error_kind" in result and isinstance(result["error_kind"], ToolErrorKind):
+            result["error_kind"] = result["error_kind"].value
+        if result["ok"]:
+            try:
+                result["content"] = (t.to_content or _default_content)(result["data"])
+            except Exception:  # noqa: BLE001 - 渲染给模型的文本失败不影响结果本身
+                result["content"] = _default_content(result["data"])
+        else:
+            result["content"] = f"[{result['error_kind']}] {result['error']}"  # pi：失败也作为 tool 结果交给模型
+        await tracing.emit(
+            "tool_execution_end", tool=name, span=span, ok=result["ok"], error_kind=result.get("error_kind"),
+            attempts=attempts, latency_ms=round((time.perf_counter() - start) * 1000, 2), content=result["content"],
+        )
     finally:
         tracing.span_var.reset(token)
 
-    if "error_kind" in result:
-        result["error_kind"] = result["error_kind"].value
     result["latency_ms"] = round((time.perf_counter() - start) * 1000, 2)
     result["attempts"] = attempts
     result["event"] = {
@@ -218,6 +287,7 @@ class SearchArgs(BaseModel):
     "按品类、预算、品牌和属性检索商品，返回按相关度排序的商品 ID",
     SearchArgs,
     downstream="商品搜索服务",
+    to_content=lambda ids: f"找到 {len(ids)} 个候选：{'、'.join(ids)}" if ids else "没有符合条件的候选",
 )
 def search_products(a: SearchArgs, ctx: ToolContext) -> list[str]:
     return retrieval.search(ctx.catalog, a.model_dump(exclude={"limit"}), a.limit)
@@ -242,6 +312,10 @@ class DetailArgs(BaseModel):
     "获取商品详情页信息（价格、库存、商家、属性、更新时间）",
     DetailArgs,
     downstream="商品详情服务（PDP）",
+    to_content=lambda d: (
+        f"{d['title']}（{d['id']}）：详情价 {d['detail_price'] if d['detail_price'] is not None else d['price']} 元，"
+        f"{'有货' if d['stock'] > 0 else '缺货'}，评分 {d['rating']}，商家 {d['seller']}"
+    ),
 )
 async def get_product_detail(a: DetailArgs, ctx: ToolContext) -> dict[str, Any]:
     if ctx.settings.detail_latency_ms:
@@ -261,6 +335,11 @@ class VerifyArgs(BaseModel):
     "聚合并校验商品证据（详情价、库存、商家评分、时效），复核硬约束，给出置信度",
     VerifyArgs,
     downstream="价格 / 库存 / 店铺服务",
+    to_content=lambda ev: (
+        f"{ev['product_id']}：{'可推荐' if ev['usable'] else '不可推荐（' + '、'.join(ev['violations']) + '）'}，"
+        f"核验价 {ev['verified_price']} 元，置信度 {ev['confidence']}"
+        + (f"，问题：{'、'.join(ev['issues'])}" if ev["issues"] else "")
+    ),
 )
 def verify_evidence(a: VerifyArgs, ctx: ToolContext) -> dict[str, Any]:
     p = ctx.catalog[a.product_id]
@@ -274,7 +353,14 @@ class CompareArgs(BaseModel):
     product_ids: list[str] = Field(min_length=2, description="要对比的商品 ID")
 
 
-@tool("compare_products", "按详情价对比多个商品的价格、评分、商家和属性", CompareArgs, downstream="详情 + 证据")
+@tool(
+    "compare_products",
+    "按详情价对比多个商品的价格、评分、商家和属性",
+    CompareArgs,
+    downstream="详情 + 证据",
+    to_content=lambda r: "；".join(f"{it['title']} {it['price']} 元 评分 {it['rating']}" for it in r["items"])
+    + f"。更便宜：{r['cheapest']}，评分更高：{r['best_rated']}",
+)
 def compare_products(a: CompareArgs, ctx: ToolContext) -> dict[str, Any]:
     items = []
     for pid in a.product_ids:
