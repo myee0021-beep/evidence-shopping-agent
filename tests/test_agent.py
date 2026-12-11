@@ -5,12 +5,12 @@ from shopping_agent.catalog import load_catalog
 from shopping_agent.config import load_settings
 from shopping_agent.evidence import build_evidence
 from shopping_agent.harness import build_agent
-from shopping_agent.skills import REGISTRY, SkillContext, call_skill
+from shopping_agent.tools import TOOLS, ToolContext, call_tool
 from shopping_agent.understanding import TurnParse, merge_constraints, rule_parse
 
 SETTINGS = load_settings()
 CATALOG = load_catalog(SETTINGS.catalog_path)
-CTX = SkillContext(CATALOG, SETTINGS)
+CTX = ToolContext(CATALOG, SETTINGS)
 
 
 def make_agent():
@@ -52,14 +52,14 @@ def test_merge_include_removes_exclude():
     assert merged["brands_include"] == ["索尼"] and merged["brands_exclude"] == []
 
 
-# ---------- Skills 与证据 ----------
+# ---------- Tools 与证据 ----------
 
 
-def test_skill_schema_and_validation():
-    assert REGISTRY["search_products"].schema()["function"]["name"] == "search_products"
-    bad = call_skill("search_products", {"limit": 5}, CTX)  # 缺 category
+def test_tool_schema_and_validation():
+    assert TOOLS["search_products"].schema()["function"]["name"] == "search_products"
+    bad = call_tool("search_products", {"limit": 5}, CTX)  # 缺 category
     assert not bad["ok"] and "invalid args" in bad["error"]
-    assert not call_skill("no_such_skill", {}, CTX)["ok"]
+    assert not call_tool("no_such_tool", {}, CTX)["ok"]
 
 
 def test_evidence_flags_conflict_stale_stock():
@@ -69,7 +69,7 @@ def test_evidence_flags_conflict_stale_stock():
 
 
 def test_verified_price_breaks_budget():
-    r = call_skill("verify_evidence", {"product_id": "E12", "constraints": {"budget_max": 500}}, CTX)
+    r = call_tool("verify_evidence", {"product_id": "E12", "constraints": {"budget_max": 500}}, CTX)
     assert r["ok"] and r["data"]["violations"] == ["over_budget"]
 
 
@@ -115,7 +115,7 @@ def test_node_exception_is_contained(monkeypatch):
     def boom(*a, **k):
         raise RuntimeError("search service down")
 
-    monkeypatch.setattr(h, "call_skill", boom)
+    monkeypatch.setattr(h, "acall_tool", boom)
     out = ask(make_agent(), "500以内的耳机")
     errors = [e for e in out["trace"] if e.get("status") == "error"]
     assert errors and out["response"]

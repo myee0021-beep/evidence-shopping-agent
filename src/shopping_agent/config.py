@@ -22,12 +22,13 @@ class Settings:
     min_confidence: float = 0.75  # 低于该值走“带提示推荐”
     # 上下文预算：固定注入（状态）+ 对话历史超过 budget × 0.8 就压缩，压到约 budget × 0.4
     context_budget_tokens: int = 2000
-    # 证据聚合：多个候选的详情并行拉取
+    # 证据聚合：多个候选的详情用 asyncio 并行拉取，最多 tool_concurrency 个同时在跑
     parallel_evidence: bool = True
-    max_workers: int = 8
-    # skill 的下游调用：超时、重试（只读 skill 可以安全重试）、模拟下游时延（压测用）
-    skill_timeout_ms: int = 2000
-    skill_retries: int = 1
+    tool_concurrency: int = 8
+    # tool 的下游调用：超时、重试（只读 tool 才重试）、指数退避的基数、模拟下游时延（压测用）
+    tool_timeout_ms: int = 2000
+    tool_retries: int = 1
+    tool_backoff_ms: float = 20.0
     detail_latency_ms: float = 0.0
     redis_url: str | None = None
     llm_api_key: str | None = None
@@ -44,4 +45,6 @@ def load_settings() -> Settings:
         context_budget_tokens=int(os.getenv("CONTEXT_BUDGET_TOKENS", "2000")),
         parallel_evidence=os.getenv("PARALLEL_EVIDENCE", "1") != "0",
         detail_latency_ms=float(os.getenv("DETAIL_LATENCY_MS", "0")),
+        tool_timeout_ms=int(os.getenv("TOOL_TIMEOUT_MS", "2000")),
+        tool_retries=int(os.getenv("TOOL_RETRIES", "1")),
     )

@@ -37,7 +37,9 @@ class AgentState(TypedDict, total=False):
     trace: Annotated[list[dict], operator.add]
 
     # 当前任务的工作状态
-    intent: str  # search | compare | detail | clarify
+    intent: str  # search | compare | detail | clarify | guard
+    skill: str  # 本轮选中的 skill（skills.SKILLS），决定入口节点和可用的 tool
+    clarify_reason: str | None  # missing_category | unresolved_reference | parse_error
     constraints: dict[str, Any]  # 用户的结构化约束，跨轮继承
     constraint_diff: dict[str, Any]  # 本轮用户说的话带来的约束变化 {added, changed, removed}
     relaxed: list[str]  # 本轮重规划时放宽的软约束
@@ -49,7 +51,9 @@ class AgentState(TypedDict, total=False):
     evidence: dict[str, dict]  # 商品 ID -> 证据记录
     comparison: dict[str, Any]
     confidence: float
-    route: str  # recommend | caveat | compare | detail | clarify | replan | fallback
+    route: str  # recommend | caveat | compare | detail | clarify | guard | replan | fallback
+    tool_errors: list[dict[str, str]]  # 本轮重试后仍失败的 tool：[{tool, kind}]，judge 用来区分“服务故障”和“没有商品”
+    fallback_reason: str | None  # service_unavailable | no_match_under_hard_constraints | product_not_found
     replan_count: int
     notes: list[str]  # 需要告诉用户的说明（沿用偏好、放宽条件等）
     response: str

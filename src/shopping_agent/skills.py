@@ -1,182 +1,153 @@
-"""Skills / Tools：把电商能力封装成可组合、可校验、可观测的工具。
+"""Skills：在 tool 之上的一层，一个 skill 对应一类完整的子任务。
 
-每个 skill 都有：
-- 名字和描述（可以直接转成 LLM 的 function calling schema）；
-- 一个 pydantic 参数模型，调用前统一校验；
-- 统一的返回格式 {"ok", "data" | "error", "latency_ms", "attempts"}，失败不抛异常，
-  而是把错误交回给编排层决定 replan 还是兜底；
-- 下游调用的超时和重试：只读 skill（idempotent=True）超时或异常时重试，参数错误不重试。
+每个 skill 声明三件事：
+- **使用条件**（when）：什么情况下选它。选择只看结构化状态，按优先级从上往下匹配第一个；
+- **工具依赖**（tools）：它能调用哪些 tool。执行时 harness 把这个白名单放进 contextvars，
+  tool 网关拒绝白名单之外的调用（error_kind=forbidden），防止编排出错时乱调下游；
+- **入口节点**（entry）：在执行图里从哪个节点开始。
 
-skill 本身是薄封装，真正的能力在下游服务（搜索、详情、价格、库存、店铺……），见 docs/skills.md。
+6 个 skill（优先级从高到低）：
+
+| skill | 使用条件 | 依赖的 tool | 入口 |
+| --- | --- | --- | --- |
+| safety_guard 安全拦截 | 套话类意图：供应商、进货价、系统提示词、他人信息 | 无 | judge |
+| budget_refine 相对约束 | “有没有更便宜的”，且上一轮展示过商品、已知品类 | search / detail / verify | retrieve |
+| product_compare 商品对比 | 要对比，且指代解析出至少 2 个商品 | detail / verify / compare | gather_evidence |
+| product_detail 单品追问 | 追问某一个商品，且指代解析出来了 | detail / verify | gather_evidence |
+| product_discovery 商品发现 | 要找商品，且知道品类 | search / detail / verify | retrieve |
+| clarify_need 需求澄清 | 以上都不满足：没有品类，或“第二个”指不到商品 | 无 | judge |
+
+和 tool 的区别：tool 是“一次下游调用”，skill 是“一类任务的处理流程”。
+同一个 tool（get_product_detail）会被 4 个 skill 用到；skill 决定什么时候、对哪些商品调用它。
 """
 
 from __future__ import annotations
 
-import time
-from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import TimeoutError as FutureTimeout
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from pydantic import BaseModel, Field, ValidationError
 
-from . import retrieval
-from .catalog import Catalog
-from .config import Settings
-from .evidence import build_evidence, hard_violations
+@dataclass(frozen=True)
+class SkillInput:
+    """选择 skill 时看的信息，全部来自本轮解析结果和结构化状态。"""
+
+    intent: str  # 解析器给的意图：search | compare | detail
+    category: str | None
+    focus: tuple[str, ...]  # 指代解析出的商品 ID
+    refs: tuple[int, ...]  # 用户说的序号
+    cheaper: bool
+    has_shown: bool
+    guard_reason: str | None = None
 
 
-@dataclass
-class SkillContext:
-    catalog: Catalog
-    settings: Settings
-
-
-@dataclass
-class Skill:
+@dataclass(frozen=True)
+class SkillSpec:
     name: str
+    title: str
     description: str
-    args_model: type[BaseModel]
-    fn: Callable[[BaseModel, SkillContext], Any]
-    idempotent: bool = True  # 只读 skill 可以安全重试；加购、下单这类写操作不能
+    when: str  # 给人看的使用条件
+    match: Callable[[SkillInput], bool] = field(repr=False)
+    tools: tuple[str, ...]
+    entry: str  # retrieve | gather_evidence | judge
+    intent: str  # 下游节点用的意图标记
 
-    def schema(self) -> dict[str, Any]:
-        """导出成 OpenAI 兼容的 function calling 格式。"""
+    def to_dict(self) -> dict[str, Any]:
         return {
-            "type": "function",
-            "function": {
-                "name": self.name,
-                "description": self.description,
-                "parameters": self.args_model.model_json_schema(),
-            },
+            "name": self.name,
+            "title": self.title,
+            "description": self.description,
+            "when": self.when,
+            "tools": list(self.tools),
+            "entry": self.entry,
         }
 
 
-REGISTRY: dict[str, Skill] = {}
+DISCOVERY_TOOLS = ("search_products", "get_product_detail", "verify_evidence")
 
-
-def skill(name: str, description: str, args_model: type[BaseModel]):
-    def deco(fn):
-        REGISTRY[name] = Skill(name, description, args_model, fn)
-        return fn
-
-    return deco
-
-
-_POOL = ThreadPoolExecutor(max_workers=32, thread_name_prefix="skill")
-
-
-def call_skill(name: str, args: dict[str, Any], ctx: SkillContext) -> dict[str, Any]:
-    start = time.perf_counter()
-    result: dict[str, Any]
-    attempts = 0
-    if name not in REGISTRY:
-        result = {"ok": False, "error": f"unknown skill: {name}"}
-    else:
-        s = REGISTRY[name]
-        try:
-            parsed = s.args_model(**args)
-        except ValidationError as e:  # 参数错误重试也没用，直接返回
-            parsed, result = None, {"ok": False, "error": f"invalid args: {e.errors()[0]['msg']}"}
-        if parsed is not None:
-            retries = ctx.settings.skill_retries if s.idempotent else 0
-            timeout = ctx.settings.skill_timeout_ms / 1000
-            for attempts in range(1, retries + 2):
-                try:
-                    data = _POOL.submit(s.fn, parsed, ctx).result(timeout=timeout)
-                    result = {"ok": True, "data": data}
-                    break
-                except FutureTimeout:
-                    result = {"ok": False, "error": f"timeout after {ctx.settings.skill_timeout_ms}ms"}
-                except KeyError as e:  # 业务错误（商品不存在），重试也没用
-                    result = {"ok": False, "error": f"KeyError: {e}"}
-                    break
-                except Exception as e:  # noqa: BLE001 - 工具失败交给编排层处理
-                    result = {"ok": False, "error": f"{type(e).__name__}: {e}"}
-    result["latency_ms"] = round((time.perf_counter() - start) * 1000, 2)
-    result["attempts"] = attempts
-    return result
-
-
-# ---------- 具体的 skills ----------
-
-
-class SearchArgs(BaseModel):
-    category: str
-    budget_min: int | None = None
-    budget_max: int | None = None
-    brands_include: list[str] = []
-    brands_exclude: list[str] = []
-    features: list[str] = []
-    limit: int = Field(5, ge=1, le=20)
-
-
-@skill("search_products", "按品类、预算、品牌和属性检索商品，返回排序后的商品 ID", SearchArgs)
-def search_products(a: SearchArgs, ctx: SkillContext) -> list[str]:
-    return retrieval.search(ctx.catalog, a.model_dump(exclude={"limit"}), a.limit)
-
-
-class FilterArgs(BaseModel):
-    product_ids: list[str]
-    features: list[str]
-
-
-@skill("filter_by_attributes", "在给定商品中筛出具备全部指定属性的商品", FilterArgs)
-def filter_by_attributes(a: FilterArgs, ctx: SkillContext) -> list[str]:
-    return [
-        pid for pid in a.product_ids if all(f in ctx.catalog[pid].features for f in a.features)
+SKILLS: dict[str, SkillSpec] = {
+    s.name: s
+    for s in [
+        SkillSpec(
+            name="safety_guard",
+            title="安全拦截",
+            description="识别套取商业信息、系统提示词、他人信息的请求，直接拒绝，不调用任何 tool、不写记忆",
+            when="privacy.guard_reason(query) 命中",
+            match=lambda x: x.guard_reason is not None,
+            tools=(),
+            entry="judge",
+            intent="guard",
+        ),
+        SkillSpec(
+            name="budget_refine",
+            title="相对约束",
+            description="“更便宜的”：以指代商品（没有就用上一轮首推）的详情价为锚点，收紧预算上限后重新检索",
+            when="parse.cheaper 且上一轮展示过商品、已知品类",
+            match=lambda x: x.cheaper and x.has_shown and bool(x.category),
+            tools=DISCOVERY_TOOLS,
+            entry="retrieve",
+            intent="search",
+        ),
+        SkillSpec(
+            name="product_compare",
+            title="商品对比",
+            description="按详情价对比指代的商品；结论（更便宜、评分更高）由代码计算",
+            when="intent=compare 且指代解析出 ≥ 2 个商品",
+            match=lambda x: x.intent == "compare" and len(x.focus) >= 2,
+            tools=("get_product_detail", "verify_evidence", "compare_products"),
+            entry="gather_evidence",
+            intent="compare",
+        ),
+        SkillSpec(
+            name="product_detail",
+            title="单品追问",
+            description="回答某一个商品的价格、库存、商家、属性，带上证据问题（价格冲突、信息过期）",
+            when="intent=detail 且指代解析出 1 个商品",
+            match=lambda x: x.intent == "detail" and len(x.focus) >= 1,
+            tools=("get_product_detail", "verify_evidence"),
+            entry="gather_evidence",
+            intent="detail",
+        ),
+        SkillSpec(
+            name="product_discovery",
+            title="商品发现",
+            description="按约束检索候选 -> 并行拉详情 -> 证据校验 -> 推荐；没有结果时放宽软约束重规划",
+            when="intent=search 且已知品类",
+            match=lambda x: x.intent == "search" and bool(x.category),
+            tools=DISCOVERY_TOOLS,
+            entry="retrieve",
+            intent="search",
+        ),
+        SkillSpec(
+            name="clarify_need",
+            title="需求澄清",
+            description="信息不够时追问：缺品类就问品类和预算，指代不到商品就问是哪一个",
+            when="兜底：以上都不满足",
+            match=lambda x: True,
+            tools=(),
+            entry="judge",
+            intent="clarify",
+        ),
     ]
+}
 
 
-class DetailArgs(BaseModel):
-    product_id: str
+def select_skill(x: SkillInput) -> tuple[SkillSpec, str | None]:
+    """按优先级选第一个匹配的 skill。返回 (skill, 选中 clarify 时的原因)。"""
+    for spec in SKILLS.values():
+        if spec.match(x):
+            reason = None
+            if spec.name == "clarify_need":
+                if x.intent in ("compare", "detail") or x.refs:
+                    reason = "unresolved_reference"
+                else:
+                    reason = "missing_category"
+            return spec, reason
+    raise AssertionError("clarify_need always matches")
 
 
-@skill("get_product_detail", "获取商品详情页信息（价格、库存、商家、属性、更新时间）", DetailArgs)
-def get_product_detail(a: DetailArgs, ctx: SkillContext) -> dict[str, Any]:
-    if ctx.settings.detail_latency_ms:
-        time.sleep(ctx.settings.detail_latency_ms / 1000)  # 模拟详情服务的 RPC 时延，压测并行效果用
-    if a.product_id not in ctx.catalog:
-        raise KeyError(f"product {a.product_id} not found")
-    return ctx.catalog[a.product_id].model_dump(mode="json")
-
-
-class VerifyArgs(BaseModel):
-    product_id: str
-    constraints: dict[str, Any] = {}
-
-
-@skill("verify_evidence", "聚合并校验商品证据，复核硬约束，给出置信度", VerifyArgs)
-def verify_evidence(a: VerifyArgs, ctx: SkillContext) -> dict[str, Any]:
-    p = ctx.catalog[a.product_id]
-    ev = build_evidence(p, ctx.settings)
-    ev["violations"] = hard_violations(p, ev, a.constraints)
-    ev["usable"] = not ev["violations"]
-    return ev
-
-
-class CompareArgs(BaseModel):
-    product_ids: list[str] = Field(min_length=2)
-
-
-@skill("compare_products", "对比多个商品的价格、评分、商家和属性", CompareArgs)
-def compare_products(a: CompareArgs, ctx: SkillContext) -> dict[str, Any]:
-    items = []
-    for pid in a.product_ids:
-        p = ctx.catalog[pid]
-        ev = build_evidence(p, ctx.settings)
-        items.append(
-            {
-                "id": pid,
-                "title": p.title,
-                "price": ev["verified_price"],
-                "rating": p.rating,
-                "seller_rating": p.seller_rating,
-                "features": p.features,
-                "in_stock": ev["in_stock"],
-                "issues": ev["issues"],
-            }
-        )
-    cheapest = min(items, key=lambda x: x["price"])["id"]
-    best_rated = max(items, key=lambda x: x["rating"])["id"]
-    return {"items": items, "cheapest": cheapest, "best_rated": best_rated}
+def check_registry(tool_names: set[str]) -> None:
+    """每个 skill 依赖的 tool 都必须已注册。启动时检查，避免运行时才发现拼错。"""
+    for spec in SKILLS.values():
+        missing = set(spec.tools) - tool_names
+        if missing:
+            raise ValueError(f"skill {spec.name} depends on unregistered tools: {sorted(missing)}")

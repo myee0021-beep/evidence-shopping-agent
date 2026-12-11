@@ -121,34 +121,10 @@ def rule_parse(text: str) -> TurnParse:
 
 
 def merge_constraints(prev: dict[str, Any], p: TurnParse) -> dict[str, Any]:
-    """把本轮解析结果合并进跨轮约束。
+    """把本轮解析结果合并进跨轮约束。规则见 state_delta.py（delta_from_parse + apply_delta）。"""
+    from .state_delta import apply_delta, delta_from_parse
 
-    - 切换品类：旧约束（预算、品牌、属性）不再适用，整体重置；
-    - 预算：本轮给了就覆盖；
-    - 排除品牌：取并集（用户说过不要的，后面一直不要）；
-    - 指定品牌：本轮给了就覆盖，并从排除列表里移除；
-    - 属性：取并集。
-    """
-    if p.category and prev.get("category") and p.category != prev["category"]:
-        base: dict[str, Any] = {}
-    else:
-        base = {k: (list(v) if isinstance(v, list) else v) for k, v in prev.items()}
-
-    if p.category:
-        base["category"] = p.category
-    if p.budget_min is not None:
-        base["budget_min"] = p.budget_min
-    if p.budget_max is not None:
-        base["budget_max"] = p.budget_max
-
-    exclude = set(base.get("brands_exclude", [])) | set(p.brands_exclude)
-    if p.brands_include:
-        base["brands_include"] = list(p.brands_include)
-        exclude -= set(p.brands_include)
-    base["brands_exclude"] = sorted(exclude)
-    base["features"] = sorted(set(base.get("features", [])) | set(p.features))
-    base.setdefault("brands_include", [])
-    return base
+    return apply_delta(prev, delta_from_parse(prev, p)).constraints
 
 
 def diff_constraints(prev: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:

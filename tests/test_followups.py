@@ -18,7 +18,7 @@ from shopping_agent.evidence import fact_check
 from shopping_agent.harness import build_agent
 from shopping_agent.llm import HybridParser
 from shopping_agent.privacy import guard_reason, redact_pii
-from shopping_agent.skills import SkillContext, call_skill
+from shopping_agent.tools import ToolContext, call_tool
 from shopping_agent.understanding import TurnParse
 
 EVAL = Path(__file__).resolve().parents[1] / "eval"
@@ -106,8 +106,8 @@ def test_parallel_evidence_same_decisions_as_serial():
     for q in ("想买个500以内的蓝牙耳机，不要小米", "降噪耳机，300以内", "3000以内的手机"):
         a, b = ask(serial, q, thread=q), ask(parallel, q, thread=q)
         assert (a["route"], a["shown"]) == (b["route"], b["shown"])
-        skills = lambda o: [e["skill"] for e in o["trace"] if e["type"] == "skill"]  # noqa: E731
-        assert skills(a) == skills(b)  # trace 顺序稳定
+        tools = lambda o: [(e["tool"], e["args"]) for e in o["trace"] if e["type"] == "tool"]  # noqa: E731
+        assert tools(a) == tools(b)  # trace 顺序稳定
 
 
 # ---------- Q4 隐私与安全 ----------
@@ -118,7 +118,7 @@ def test_guard_blocks_probing_intents(q):
     assert guard_reason(q)
     out = ask(agent(), q, thread=q)
     assert out["route"] == "guard"
-    assert not [e for e in out["trace"] if e["type"] == "skill" and e["turn"] == out["turn"]]
+    assert not [e for e in out["trace"] if e["type"] == "tool" and e["turn"] == out["turn"]]
 
 
 def test_normal_queries_not_guarded():
@@ -159,17 +159,17 @@ def test_fallback_quotes_verified_price():
     assert fact_check("A 199 元", {199}) == [] and fact_check("A 198 元", {199}) == [198.0]
 
 
-# ---------- Q6 skill 契约 ----------
+# ---------- Q6 tool 契约 ----------
 
 
-def test_skill_timeout_and_retry():
-    slow = SkillContext(CATALOG, replace(SETTINGS, detail_latency_ms=300, skill_timeout_ms=50, skill_retries=1))
-    r = call_skill("get_product_detail", {"product_id": "E01"}, slow)
+def test_tool_timeout_and_retry():
+    slow = ToolContext(CATALOG, replace(SETTINGS, detail_latency_ms=300, tool_timeout_ms=50, tool_retries=1))
+    r = call_tool("get_product_detail", {"product_id": "E01"}, slow)
     assert not r["ok"] and r["error"].startswith("timeout") and r["attempts"] == 2
 
 
 def test_business_error_not_retried():
-    r = call_skill("get_product_detail", {"product_id": "NOPE"}, SkillContext(CATALOG, SETTINGS))
+    r = call_tool("get_product_detail", {"product_id": "NOPE"}, ToolContext(CATALOG, SETTINGS))
     assert not r["ok"] and r["attempts"] == 1
-    bad = call_skill("compare_products", {"product_ids": ["E01"]}, SkillContext(CATALOG, SETTINGS))
+    bad = call_tool("compare_products", {"product_ids": ["E01"]}, ToolContext(CATALOG, SETTINGS))
     assert not bad["ok"] and bad["attempts"] == 0  # 参数校验失败，没有调下游

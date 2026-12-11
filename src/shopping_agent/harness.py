@@ -9,26 +9,35 @@
              -> update_memory（L0 原话归档 + L1 事实 + 重算 L2 / L3 画像）
              -> compact_context（按 token 预算压缩对话历史）
 
-judge 的出口：
-    recommend / caveat / compare / detail / clarify / fallback -> respond
+understand 选出本轮的 skill（skills.select_skill），skill 决定从哪个节点进入：
+    safety_guard / clarify_need          -> judge
+    product_compare / product_detail     -> gather_evidence
+    product_discovery / budget_refine    -> retrieve
+
+judge 的出口由 recovery.decide() 决定：
+    recommend / caveat / compare / detail / clarify / guard / fallback -> respond
     replan -> 放宽一个软约束后回到 retrieve（最多 max_replans 次）
 
 Harness 负责的事：
-- 状态流转：节点只读写 AgentState，由 LangGraph 管理；
-- Skills 调用：统一经过 skills.call_skill，参数校验、耗时、失败都可观测；
+- 状态流转：节点只读写 AgentState，由 LangGraph 管理；约束的修改统一走 state_delta.apply_delta；
+- Tool 调用：统一经过 tools.acall_tool，权限（skill 白名单）、参数校验、超时、重试、耗时都可观测；
+- 并行：证据聚合用 asyncio.gather 并行拉详情，信号量限流；
 - 异常兜底：任何节点抛异常都会被 guarded() 接住，记录 trace 并走安全路径；
-- 决策轨迹：每个节点写一条 trace（输入要点、输出要点、耗时），用于 bad case 回放和错误归因。
+- 决策轨迹：每个节点、每次 tool 调用写一条 trace（span / parent_span / trace_id），用于 bad case 回放和错误归因。
+
+每个节点同时有同步和异步两种入口：agent.invoke() 走同步（CLI、评测），
+agent.ainvoke() 走异步（HTTP 服务），逻辑是同一份。
 """
 
 from __future__ import annotations
 
+import inspect
 import json
 import time
-from concurrent.futures import ThreadPoolExecutor
 from statistics import mean
 from typing import Any, Callable
 
-from langchain_core.runnables import RunnableConfig
+from langchain_core.runnables import RunnableConfig, RunnableLambda
 from langgraph.graph import END, START, StateGraph
 from langgraph.store.base import BaseStore
 
@@ -39,10 +48,14 @@ from .config import Settings
 from .context import Summarizer, compact, count_tokens, rule_summarize
 from .evidence import describe_issues, fact_check
 from .memory import load_profile
+from . import tracing
 from .privacy import GUARD_REPLY, guard_reason
-from .skills import SkillContext, call_skill
+from .recovery import Action, Situation, decide
+from .skills import SKILLS, SkillInput, check_registry, select_skill
 from .state import AgentState, ReplaceMessages
-from .understanding import TurnParse, diff_constraints, merge_constraints, rule_parse
+from .state_delta import DeltaOp, StateDelta, apply_delta, delta_from_parse
+from .tools import TOOLS, ToolContext, acall_tool, gather_limited
+from .understanding import TurnParse, diff_constraints, rule_parse
 
 Parser = Callable[[str, dict[str, Any], list[str]], TurnParse | None]
 # 回复润色（比如交给 LLM 改写措辞）：输入模板回复和状态，输出新回复。改写后必须通过事实校验
@@ -62,9 +75,10 @@ RELAX_LABEL = {"features": "属性要求", "brands_include": "品牌限定"}
 
 # 节点出错时的安全输出
 NODE_FALLBACK: dict[str, dict[str, Any]] = {
-    "understand": {"intent": "clarify", "notes": ["没能理解这句话"]},
-    "retrieve": {"candidates": []},
-    "gather_evidence": {"evidence": {}},
+    "understand": {"intent": "clarify", "skill": "clarify_need", "clarify_reason": "parse_error", "notes": ["没能理解这句话"]},
+    # 检索 / 证据节点自己崩了，算服务故障，不能当成“没有符合条件的商品”去放宽约束
+    "retrieve": {"candidates": [], "tool_errors": [{"tool": "retrieve", "kind": "internal"}]},
+    "gather_evidence": {"evidence": {}, "tool_errors": [{"tool": "gather_evidence", "kind": "internal"}]},
     "judge": {"route": "fallback", "confidence": 0.0},
     "replan": {"route": "fallback"},
     "respond": {"response": "抱歉，系统暂时出了点问题，请稍后再试。", "messages": []},
@@ -73,6 +87,11 @@ NODE_FALLBACK: dict[str, dict[str, Any]] = {
 }
 
 SYSTEM_PROMPT = "你是一个基于证据做推荐的购物助手。只推荐证据层校验通过的商品，不编造价格和库存。"
+
+SERVICE_DOWN_REPLY = "商品服务暂时不可用（已自动重试），这次没能拿到可靠的商品信息。你的条件我已经记下了，稍后再问我一次就好。"
+
+# 不调用任何 tool 的节点
+NO_TOOL_NODES = frozenset({"understand", "judge", "replan", "update_memory", "compact_context"})
 
 
 def _effective(state: AgentState) -> dict[str, Any]:
@@ -90,17 +109,8 @@ def _next_relaxation(state: AgentState) -> str | None:
     return None
 
 
-def _skill_event(turn: int, node: str, name: str, args: dict[str, Any], res: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "turn": turn,
-        "node": node,
-        "type": "skill",
-        "skill": name,
-        "args": args,
-        "ok": res["ok"],
-        "error": res.get("error"),
-        "latency_ms": res["latency_ms"],
-    }
+def _tool_errors(res: dict[str, Any], tool: str) -> list[dict[str, str]]:
+    return [] if res["ok"] else [{"tool": tool, "kind": res["error_kind"]}]
 
 
 def pinned_state(state: AgentState) -> list[dict[str, Any]]:
@@ -130,39 +140,62 @@ def build_agent(
     unknown = set(ablate) - set(ABLATIONS)
     if unknown:
         raise ValueError(f"unknown ablation: {sorted(unknown)}")
-    ctx = SkillContext(catalog, settings)
+    check_registry(set(TOOLS))
+    ctx = ToolContext(catalog, settings)
     memory = LayeredMemory(store)
     archive = ArchiveStore(store)
 
     def caller_of(state: AgentState) -> Caller:
         return Caller(user_id=state["user_id"], thread_id=state.get("thread_id", "default"))
 
-    def guarded(name: str, fn: Callable[[AgentState], dict[str, Any]]):
-        """包一层：计时、记录 trace、异常兜底。"""
+    def guarded(name: str, fn: Callable[[AgentState], Any]):
+        """包一层：计时、记录 trace、异常兜底，并设置本节点的运行时上下文。
 
-        def wrapper(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
+        上下文（tracing.scope）里放：trace_id、轮次、节点名、本节点的 span、当前 skill
+        和它允许调用的 tool。节点里发起的 tool 调用（包括 asyncio.gather 出去的子 Task）
+        都从这里读，不需要层层传参。
+        """
+
+        async def arun(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
             start = time.perf_counter()
+            conf = config.get("configurable", {})
             turn = state.get("turn", 0) + (1 if name == "understand" else 0)
             if name == "understand":
                 # 归档和一次性记忆按会话隔离，需要知道当前 thread_id
-                state = {**state, "thread_id": config.get("configurable", {}).get("thread_id", "default")}
-            try:
-                out = fn(state)
-                status, error = "ok", None
-            except Exception as e:  # noqa: BLE001
-                out = dict(NODE_FALLBACK[name])
-                status, error = "error", f"{type(e).__name__}: {e}"
-                if name == "understand":
-                    out.update(turn=turn, messages=[{"role": "user", "content": state.get("query", "")}])
+                state = {**state, "thread_id": conf.get("thread_id", "default")}
+            skill = None if name == "understand" else state.get("skill")
+            if name in NO_TOOL_NODES:
+                allowed: frozenset[str] | None = frozenset()
+            elif skill in SKILLS:
+                allowed = frozenset(SKILLS[skill].tools)
+            else:
+                allowed = None
+            span = tracing.new_span_id()
+            trace_id = conf.get("request_id") or tracing.trace_id_var.get()
+            with tracing.scope(trace_id=trace_id, turn=turn, node=name, skill=skill, span=span, allowed_tools=allowed):
+                try:
+                    out = await fn(state) if inspect.iscoroutinefunction(fn) else fn(state)
+                    status, error = "ok", None
+                except Exception as e:  # noqa: BLE001
+                    out = dict(NODE_FALLBACK[name])
+                    status, error = "error", f"{type(e).__name__}: {e}"
+                    if name == "understand":
+                        out.update(turn=turn, messages=[{"role": "user", "content": state.get("query", "")}])
             ms = round((time.perf_counter() - start) * 1000, 2)
-            event = {"turn": turn, "node": name, "type": "node", "status": status, "latency_ms": ms}
+            event = {
+                "turn": turn, "node": name, "type": "node", "status": status, "latency_ms": ms,
+                "span": span, "trace_id": trace_id, "skill": skill or out.get("skill"),
+            }
             if error:
                 event["error"] = error
             event.update(out.pop("_trace", {}))
             out["trace"] = out.pop("trace", []) + [event]
             return out
 
-        return wrapper
+        def run(state: AgentState, config: RunnableConfig) -> dict[str, Any]:
+            return tracing.run_sync(arun(state, config))
+
+        return RunnableLambda(run, afunc=arun, name=name)
 
     # ---------- 节点 ----------
 
@@ -180,13 +213,17 @@ def build_agent(
                 "thread_id": state["thread_id"],
                 "messages": [{"role": "user", "content": query}],
                 "intent": "guard",
+                "skill": "safety_guard",
+                "clarify_reason": None,
                 "constraint_diff": {"added": {}, "changed": {}, "removed": []},
                 "relaxed": [],
                 "replan_count": 0,
                 "candidates": [],
                 "focus": [],
                 "notes": [],
-                "_trace": {"intent": "guard", "guard": reason},
+                "tool_errors": [],
+                "fallback_reason": None,
+                "_trace": {"intent": "guard", "skill": "safety_guard", "guard": reason},
             }
 
         parsed, source = None, "rules"
@@ -201,7 +238,12 @@ def build_agent(
         if parsed is None:
             parsed = rule_parse(query)
 
-        constraints = merge_constraints(prev, parsed)
+        # 用户这句话带来的变化，统一用 delta 合并（规则见 state_delta.py）
+        user_delta = delta_from_parse(prev, parsed)
+        merged = apply_delta(prev, user_delta)
+        constraints = merged.constraints
+        notes += merged.conflicts
+        deltas = [{"source": "user", "ops": [o.short() for o in user_delta.ops]}]
         # 只记录用户这句话带来的变化；后面的画像预填、“更便宜的”不算用户原话
         diff = diff_constraints(prev, constraints)
 
@@ -216,7 +258,9 @@ def build_agent(
                 if b not in constraints["brands_include"] and b not in constraints["brands_exclude"]
             ]
             if dislikes:
-                constraints["brands_exclude"] = sorted(set(constraints["brands_exclude"]) | set(dislikes))
+                d = StateDelta(source="profile", ops=[DeltaOp(op="add", field="brands_exclude", value=dislikes)])
+                constraints = apply_delta(constraints, d).constraints
+                deltas.append({"source": "profile", "ops": [o.short() for o in d.ops]})
                 notes.append(f"沿用你之前的偏好：不看{'、'.join(dislikes)}")
 
         # 指代消解：序号 -> 上一次展示的商品
@@ -226,26 +270,39 @@ def build_agent(
             refs = [1, 2]
         focus = [shown[r - 1] for r in refs if 1 <= r <= len(shown)]
 
+        # 选 skill：只看结构化状态，按优先级匹配（规则见 skills.py）
+        spec, clarify_reason = select_skill(
+            SkillInput(
+                intent=intent,
+                category=constraints.get("category"),
+                focus=tuple(focus),
+                refs=tuple(refs),
+                cheaper=parsed.cheaper,
+                has_shown=bool(shown),
+            )
+        )
+
         # “有没有更便宜的”：以指代商品（没有就用上次的第一个）为锚点，收紧预算上限
-        if parsed.cheaper and shown:
+        if spec.name == "budget_refine":
             anchor = focus[0] if focus else shown[0]
             ev = state.get("evidence", {}).get(anchor)
             price = ev["verified_price"] if ev else catalog[anchor].price
-            constraints["budget_max"] = min(constraints.get("budget_max") or price, price - 1)
+            new_max = min(constraints.get("budget_max") or price, price - 1)
+            d = StateDelta(source="relative", ops=[DeltaOp(op="set", field="budget_max", value=new_max, reason=f"锚点 {anchor}")])
+            constraints = apply_delta(constraints, d).constraints
+            deltas.append({"source": "relative", "ops": [o.short() for o in d.ops]})
             notes.append(f"在「{catalog[anchor].title}」（{price} 元）的基础上找更便宜的")
-            intent, focus = "search", []
-
-        if intent in ("compare", "detail") and len(focus) < (2 if intent == "compare" else 1):
-            intent = "clarify"
+            focus = []
+        if clarify_reason == "unresolved_reference":
             notes.append("没找到你指的是哪个商品")
-        if intent == "search" and not constraints.get("category"):
-            intent = "clarify"
 
         return {
             "turn": turn,
             "thread_id": state["thread_id"],
             "messages": [{"role": "user", "content": query}],
-            "intent": intent,
+            "intent": spec.intent,
+            "skill": spec.name,
+            "clarify_reason": clarify_reason,
             "constraints": constraints,
             "constraint_diff": diff,
             "refs": refs,
@@ -254,35 +311,40 @@ def build_agent(
             "replan_count": 0,
             "candidates": [],
             "comparison": {},
+            "tool_errors": [],
+            "fallback_reason": None,
             "notes": notes,
             "_trace": {
                 "parser": source,
-                "intent": intent,
+                "intent": spec.intent,
+                "skill": spec.name,
                 "constraints": constraints,
+                "deltas": deltas,
                 "diff": diff,
                 "focus": focus,
                 "memory_hits": [h["id"] for h in memory_hits],
             },
         }
 
-    def retrieve(state: AgentState) -> dict[str, Any]:
+    async def retrieve(state: AgentState) -> dict[str, Any]:
         args = {**_effective(state), "limit": settings.top_k}
-        res = call_skill("search_products", args, ctx)
+        res = await acall_tool("search_products", args, ctx)
         ids = res["data"] if res["ok"] else []
-        turn = state["turn"]
         return {
             "candidates": ids,
-            "trace": [_skill_event(turn, "retrieve", "search_products", args, res)],
+            # 每次检索重新记录：重规划后的这次检索成功了，之前那次的失败就不再算数
+            "tool_errors": _tool_errors(res, "search_products"),
+            "trace": [res["event"]],
             "_trace": {"candidates": ids},
         }
 
-    def evidence_for(turn: int, pid: str, constraints: dict[str, Any]) -> tuple[dict | None, list[dict]]:
-        """单个商品：拉详情 -> 校验证据。各商品之间互不依赖，可以并行。"""
+    async def evidence_for(pid: str, constraints: dict[str, Any]) -> tuple[dict | None, list[dict], list[dict]]:
+        """单个商品：拉详情 -> 校验证据。返回 (证据, trace 事件, 失败的 tool)。各商品之间互不依赖，可以并行。"""
         events = []
-        r1 = call_skill("get_product_detail", {"product_id": pid}, ctx)
-        events.append(_skill_event(turn, "gather_evidence", "get_product_detail", {"product_id": pid}, r1))
+        r1 = await acall_tool("get_product_detail", {"product_id": pid}, ctx)
+        events.append(r1["event"])
         if not r1["ok"]:
-            return None, events
+            return None, events, _tool_errors(r1, "get_product_detail")
         if "evidence" in ablate:
             # 消融：直接相信列表页的价格和库存
             d = r1["data"]
@@ -291,65 +353,81 @@ def build_agent(
                 "seller": d["seller"], "seller_rating": d["seller_rating"], "features": d["features"],
                 "age_days": 0, "coverage": 1.0, "issues": [], "confidence": 1.0, "violations": [], "usable": True,
             }
-            return ev, events
+            return ev, events, []
         args = {"product_id": pid, "constraints": constraints}
-        r2 = call_skill("verify_evidence", args, ctx)
-        events.append(_skill_event(turn, "gather_evidence", "verify_evidence", args, r2))
-        return (r2["data"] if r2["ok"] else None), events
+        r2 = await acall_tool("verify_evidence", args, ctx)
+        events.append(r2["event"])
+        return (r2["data"] if r2["ok"] else None), events, _tool_errors(r2, "verify_evidence")
 
-    def gather_evidence(state: AgentState) -> dict[str, Any]:
-        turn = state["turn"]
+    async def gather_evidence(state: AgentState) -> dict[str, Any]:
         compare_like = state["intent"] in ("compare", "detail")
         targets = state["focus"] if compare_like else state["candidates"]
         constraints = {} if compare_like else _effective(state)
+        jobs = [lambda pid=pid: evidence_for(pid, constraints) for pid in targets]
         if settings.parallel_evidence and len(targets) > 1:
-            # 详情服务是下游 RPC，串行时总耗时 = 候选数 × 单次时延；并行后约等于最慢的一次
-            with ThreadPoolExecutor(max_workers=min(len(targets), settings.max_workers)) as pool:
-                results = list(pool.map(lambda pid: evidence_for(turn, pid, constraints), targets))
+            # 详情服务是下游 RPC，串行时总耗时 = 候选数 × 单次时延；并行后约等于最慢的一次。
+            # 每个子 Task 复制当前 Context，所以 tool 事件能拿到本节点的 span 作为 parent
+            results = await gather_limited(jobs, settings.tool_concurrency)
         else:
-            results = [evidence_for(turn, pid, constraints) for pid in targets]
+            results = [await job() for job in jobs]
         evidence: dict[str, dict] = {}
         events: list[dict] = []
-        for pid, (ev, evs) in zip(targets, results):  # 按候选顺序汇总，trace 顺序稳定
+        errors = list(state.get("tool_errors", []))
+        for pid, (ev, evs, errs) in zip(targets, results):  # 按候选顺序汇总，trace 顺序稳定
             events += evs
+            errors += errs
             if ev is not None:
                 evidence[pid] = ev
         out: dict[str, Any] = {"evidence": evidence, "trace": events}
         if state["intent"] == "compare":
             args = {"product_ids": state["focus"]}
-            r3 = call_skill("compare_products", args, ctx)
-            events.append(_skill_event(turn, "gather_evidence", "compare_products", args, r3))
+            r3 = await acall_tool("compare_products", args, ctx)
+            events.append(r3["event"])
+            errors += _tool_errors(r3, "compare_products")
             out["comparison"] = r3["data"] if r3["ok"] else {}
+        out["tool_errors"] = errors
         out["_trace"] = {
             "usable": [p for p, e in evidence.items() if e["usable"]],
             "rejected": {p: e["violations"] for p, e in evidence.items() if not e["usable"]},
+            "tool_errors": errors,
         }
         return out
 
     def judge(state: AgentState) -> dict[str, Any]:
-        intent = state["intent"]
+        """只根据状态和证据做决定，不调用模型。决策规则见 recovery.decide。"""
+        skill = state.get("skill") or "product_discovery"
         evidence = state.get("evidence", {})
-        if intent == "guard":
-            return {"route": "guard", "confidence": 0.0, "_trace": {"route": "guard"}}
-        if intent == "clarify":
-            return {"route": "clarify", "confidence": 0.0, "_trace": {"route": "clarify"}}
-        if intent in ("compare", "detail"):
-            ok = all(p in evidence for p in state["focus"])
-            route = intent if ok else "fallback"
-            return {"route": route, "confidence": 1.0 if ok else 0.0, "_trace": {"route": route}}
-
-        usable = [p for p in state["candidates"] if evidence.get(p, {}).get("usable")]
-        if not usable:
-            key = None if "replan" in ablate else _next_relaxation(state)
-            if key and state.get("replan_count", 0) < settings.max_replans:
-                route = "replan"
-            else:
-                route = "fallback"
-            return {"route": route, "confidence": 0.0, "_trace": {"route": route, "reason": "no_usable_candidate"}}
-
-        conf = round(mean(evidence[p]["confidence"] for p in usable[: settings.show_k]), 2)
-        route = "recommend" if conf >= settings.min_confidence else "caveat"
-        return {"route": route, "confidence": conf, "_trace": {"route": route, "confidence": conf}}
+        usable = [p for p in state.get("candidates", []) if evidence.get(p, {}).get("usable")]
+        d = decide(
+            Situation(
+                skill=skill,
+                usable=len(usable),
+                candidates=len(state.get("candidates", [])),
+                tool_failures=tuple(e["kind"] for e in state.get("tool_errors", [])),
+                focus_missing=not all(p in evidence for p in state.get("focus", [])),
+                next_relaxation=None if "replan" in ablate else _next_relaxation(state),
+                replan_count=state.get("replan_count", 0),
+                max_replans=settings.max_replans,
+                clarify_reason=state.get("clarify_reason"),
+            )
+        )
+        conf = 0.0
+        if d.action is Action.PROCEED and skill in ("product_compare", "product_detail"):
+            route, conf = state["intent"], 1.0
+        elif d.action is Action.PROCEED:
+            conf = round(mean(evidence[p]["confidence"] for p in usable[: settings.show_k]), 2)
+            route = "recommend" if conf >= settings.min_confidence else "caveat"
+        else:
+            route = d.action.value
+        trace = {"route": route, "decision": d.action.value, "reason": d.reason}
+        if route in ("recommend", "caveat"):
+            trace["confidence"] = conf
+        return {
+            "route": route,
+            "confidence": conf,
+            "fallback_reason": d.reason if d.action is Action.FALLBACK else None,
+            "_trace": trace,
+        }
 
     def replan(state: AgentState) -> dict[str, Any]:
         key = _next_relaxation(state)
@@ -363,7 +441,7 @@ def build_agent(
             "_trace": {"relaxed": key},
         }
 
-    def respond(state: AgentState) -> dict[str, Any]:
+    async def respond(state: AgentState) -> dict[str, Any]:
         route = state["route"]
         notes = state.get("notes", [])
         evidence = state.get("evidence", {})
@@ -407,16 +485,20 @@ def build_agent(
             lines.append(f"- 特性：{'、'.join(p.features) or '无'}")
             lines += [f"- 注意：{t}" for t in describe_issues(ev)]
             lines.append(f"- 链接：{p.deep_link}")
+        elif state.get("fallback_reason") == "service_unavailable":
+            # 服务故障：如实说，不放宽约束、不说“没有符合条件的商品”
+            lines.append(SERVICE_DOWN_REPLY)
         else:  # fallback
             c = state.get("constraints", {})
             lines.append("在你的条件下没有找到可以放心推荐的商品。")
-            if c.get("category") and c.get("budget_max") is not None:
+            skill_tools = SKILLS.get(state.get("skill") or "", SKILLS["product_discovery"]).tools
+            if c.get("category") and c.get("budget_max") is not None and "search_products" in skill_tools:
                 relaxed_budget = {k: v for k, v in c.items() if k not in ("budget_max", "features", "brands_include")}
-                res = call_skill("search_products", {**relaxed_budget, "limit": 20}, ctx)
+                res = await acall_tool("search_products", {**relaxed_budget, "limit": 20}, ctx)
                 if res["ok"] and res["data"]:
                     nearest = min(res["data"], key=lambda pid: catalog[pid].price)
                     # 兜底推荐也要按详情页价格报价，不能直接报列表价
-                    ev, _ = evidence_for(state["turn"], nearest, {})
+                    ev, _, _ = await evidence_for(nearest, {})
                     if ev is not None:
                         evidence[nearest] = ev
                         p = catalog[nearest]
@@ -488,7 +570,9 @@ def build_agent(
             "tokens_after": res.tokens_after,
             "refs": res.ref_ids,
         }
-        out: dict[str, Any] = {"context": stats, "_trace": stats}
+        # trace 里不能用 "status" 这个键，会覆盖节点自己的 ok / error 状态
+        trace_stats = {("compact_status" if k == "status" else k): v for k, v in stats.items()}
+        out: dict[str, Any] = {"context": stats, "_trace": trace_stats}
         if res.changed:
             out["messages"] = ReplaceMessages(res.messages)
         return out
@@ -511,9 +595,7 @@ def build_agent(
     g.add_edge(START, "understand")
     g.add_conditional_edges(
         "understand",
-        lambda s: {"clarify": "judge", "guard": "judge", "compare": "gather_evidence", "detail": "gather_evidence"}.get(
-            s["intent"], "retrieve"
-        ),
+        lambda s: SKILLS[s.get("skill") or "clarify_need"].entry,
         ["judge", "gather_evidence", "retrieve"],
     )
     g.add_edge("retrieve", "gather_evidence")

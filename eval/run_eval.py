@@ -138,12 +138,12 @@ def run(args) -> dict:
                     m["retrieval_recall"].append(rec)
                     rec == 1 or fails.append(f"recall={rec:.2f}")
 
-                if "skills" in exp:
-                    called = {e["skill"] for e in events if e["type"] == "skill"}
-                    all_ok = all(e["ok"] for e in events if e["type"] == "skill")
-                    ok = set(exp["skills"]) <= called and all_ok
+                if "tools" in exp:
+                    called = {e["tool"] for e in events if e["type"] == "tool"}
+                    all_ok = all(e["ok"] for e in events if e["type"] == "tool")
+                    ok = set(exp["tools"]) <= called and all_ok
                     m["tool_call_accuracy"].append(ok)
-                    ok or fails.append(f"skills={sorted(called)} 期望包含 {exp['skills']}")
+                    ok or fails.append(f"tools={sorted(called)} 期望包含 {exp['tools']}")
 
                 if "relaxed" in exp:
                     ok = same(out.get("relaxed"), exp["relaxed"])

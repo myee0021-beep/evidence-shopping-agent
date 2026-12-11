@@ -1,6 +1,6 @@
 """Trace 回放与错误归因。
 
-每个节点、每次 skill 调用都会在 AgentState.trace 里留下一条记录。
+每个节点、每次 tool 调用都会在 AgentState.trace 里留下一条记录（带 span / parent_span）。
 - replay()：按轮次把决策轨迹打印出来，复盘 bad case；
 - attribute()：根据轨迹判断一轮对话错在哪个阶段（理解 / 检索 / 证据 / 决策）。
 
@@ -24,11 +24,16 @@ def replay(trace: list[dict[str, Any]], turn: int | None = None) -> str:
     for e in trace:
         if turn is not None and e.get("turn") != turn:
             continue
-        if e["type"] == "skill":
-            mark = "ok" if e["ok"] else f"FAIL {e['error']}"
-            lines.append(f"  [t{e['turn']}]   └─ skill {e['skill']}({_short(e['args'])}) -> {mark} {e['latency_ms']}ms")
+        if e["type"] in ("tool", "skill"):  # "skill" 是 bench adapter 的旧格式
+            name = e.get("tool") or e.get("skill")
+            mark = "ok" if e["ok"] else f"FAIL[{e.get('error_kind', '?')}] {e['error']}"
+            retry = f" x{e['attempts']}" if e.get("attempts", 1) > 1 else ""
+            lines.append(f"  [t{e['turn']}]   └─ tool {name}({_short(e['args'])}) -> {mark} {e['latency_ms']}ms{retry}")
         else:
-            extra = {k: v for k, v in e.items() if k not in ("turn", "node", "type", "status", "latency_ms")}
+            hidden = {"turn", "node", "type", "status", "latency_ms", "span", "trace_id", "error"}
+            if e["node"] != "understand":
+                hidden.add("skill")  # skill 在 understand 那一行已经显示过
+            extra = {k: v for k, v in e.items() if k not in hidden}
             status = "" if e["status"] == "ok" else f" ERROR {e.get('error')}"
             lines.append(f"  [t{e['turn']}] {e['node']:<16}{e['latency_ms']:>8}ms{status} {_short(extra)}")
     return "\n".join(lines)
@@ -38,7 +43,7 @@ FAILURE_STAGE = (
     ("constraints.", "understanding"),
     ("memory.", "understanding"),
     ("recall=", "retrieval"),
-    ("skills=", "tool_call"),
+    ("tools=", "tool_call"),
     ("relaxed=", "replan"),
     ("违反硬约束", "evidence"),
     ("不应被推荐", "evidence"),
@@ -57,7 +62,7 @@ def attribute(trace: list[dict[str, Any]], turn: int, failures: list[str] | None
     if any(e.get("status") == "error" for e in nodes.values()):
         bad = next(n for n, e in nodes.items() if e.get("status") == "error")
         return f"exception@{bad}"
-    if any(e["type"] == "skill" and not e["ok"] for e in events):
+    if any(e["type"] in ("tool", "skill") and not e["ok"] for e in events):
         return "tool_failure"
     u = nodes.get("understand", {})
     if u.get("intent") == "clarify":
