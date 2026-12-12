@@ -4,6 +4,30 @@
 
 > 个人学习项目。商品数据全部为模拟数据（`data/products.json`），链接指向 `example.com`，与任何真实平台无关。
 
+## 现在的形态：一个共享 harness，上面挂多个领域
+
+```
+网页端一个入口 /v1/assistant/chat ──> Router（关键词 + 会话粘性 + 可选分类器）
+                                        ├── 购物 Agent        （5 个商品工具、6 个 skill、证据层、约束合并、长期记忆）
+                                        └── 截止日期 Agent    （3 个工具、1 个 skill；删除需确认；到期主动提醒）
+                                                 │
+                    都跑在 src/agent_harness/ 上：ReAct 主循环、工具网关、SKILL.md 渐进披露、
+                    todo 计划 + 定期回看、门控（入口 / 工具 / 输出 / 预算）、四层文件记忆、trace
+```
+
+最初每个能力是各自的执行流程，后来把通用部分抽成 `agent_harness`，购物变成领域模块，再写一个截止日期提醒证明复用（不到 250 行）。
+为什么这样拆见 [docs/harness.md](docs/harness.md)，一步步怎么迭代过来的见 [docs/iteration_story.md](docs/iteration_story.md)。
+
+```python
+from personal_agent import build_personal_agent
+pa = build_personal_agent()
+pa.chat("u1", "t1", "想买个500以内的蓝牙耳机，不要小米")   # -> 购物
+pa.chat("u1", "t1", "第二个怎么样")                       # -> 还在购物（粘性）
+pa.chat("u1", "t1", "ICLR 投稿 2027-01-30 截止")          # -> 截止日期
+pa.chat("u1", "t1", "删掉 ICLR")                          # -> 要删除「ICLR」吗？回复“确认”就删。
+pa.proactive("u1")                                        # -> 主动提醒快到期的事项
+```
+
 ## 解决的问题
 
 | 问题 | 本项目的做法 |
@@ -87,6 +111,17 @@ flowchart TB
 | [`eval/regression.py`](eval/regression.py) | 回归门禁：和 `eval/baselines/` 逐项对比，任何一层退步就失败 |
 | [`eval/run_ablation.py`](eval/run_ablation.py) | 消融：逐个关掉结构化状态 / 证据层 / 重规划 / 长期记忆 |
 | [`eval/run_perf.py`](eval/run_perf.py) | 一步里的工具调用串行 vs 并行的时延对比 |
+| [`eval/skill_iterate.py`](eval/skill_iterate.py) | skill 迭代：裸工具 vs 多个 skill 版本，对比指标 + 抽样失败给人看 |
+| [`eval/harvest_badcases.py`](eval/harvest_badcases.py) | bad case 回流：失败轮次去重成候选用例，人工补期望后并入评测集 |
+
+通用 harness（`src/agent_harness/`）：
+
+| 模块 | 职责 |
+| --- | --- |
+| `loop.py` | ReAct 主循环、生命周期钩子（turn_start / user_prompt_submit / context / stop / turn_end）、并行执行、步数预算、todo 提醒 |
+| `tools.py` | 工具注册表和调用网关（PreToolUse / PostToolUse、校验、超时取消、只读重试、trace） |
+| `skills.py` | SKILL.md 解析、`load_skill` 渐进披露、allowed-tools 白名单 |
+| `todo.py` / `permissions.py` / `memory_files.py` / `router.py` | 计划、权限门控、四层文件记忆、入口分流 + 主动提醒 |
 
 ## 快速开始
 
@@ -179,13 +214,15 @@ python -m shopping_agent.bench.run --bench-dir ../ShoppingBench --task voucher -
 ## 评测
 
 ```bash
-python eval/run_eval.py                            # 基础用例：20 个对话，32 轮
+python eval/run_eval.py                            # 基础用例：21 个对话，34 轮（结果按能力标签、品类拆分）
 python eval/run_eval.py --cases cases_hard.jsonl   # 口语化难例：8 个对话
 python eval/run_eval.py --llm --k 3                # LLM 解析器，每个用例跑 3 次，算 pass^3
 python -m shopping_agent.trace eval/results/cases_hard/failed_traces.jsonl   # 回放失败轮次
 python eval/run_context_eval.py --turns 10 20                # 长对话：固定 5 轮 vs 预算压缩（合成数据，仅验证机制）
 python eval/regression.py                                    # 回归门禁：退步时退出码 1
-python eval/run_ablation.py                                  # 消融表
+python eval/run_ablation.py                                  # 消融表（含“裸工具 vs skill”）
+python eval/skill_iterate.py --versions eval/skill_versions/v0_no_verify src/shopping_agent/skill_library   # skill 版本对比
+python eval/harvest_badcases.py eval/results/cases/failed_traces.jsonl  # 失败轮次 -> 候选用例
 python eval/run_perf.py --latency-ms 30                      # 证据聚合并行化（模拟下游时延）
 python -m shopping_agent.tools                               # 重新生成 docs/tools.md 的参数表
 ```
@@ -237,7 +274,7 @@ python -m shopping_agent.tools                               # 重新生成 docs
 ## 已知局限与后续计划
 
 - [ ] 用 LLM 解析器跑难例，对比规则版的提升
-- [ ] 难例扩充到 50 条以上，并按标签统计
+- [ ] 难例扩充到 50 条以上（按标签、品类拆分统计已做）
 - [x] 上下文压缩：按 token 预算触发、安全切分、归档 + 增量摘要、`recall_context`
 - [x] 长期记忆分层（L0–L3），事实带作用范围、确认次数和出处
 - [x] 接入 ShoppingBench（adapter、官方格式 rollout、本地评分）
@@ -248,7 +285,13 @@ python -m shopping_agent.tools                               # 重新生成 docs
 - [x] Skill / Tool 分层、Delta Merge、Retry / Re-plan / Clarify 决策、asyncio 并行与超时取消、HTTP API + SDK
 - [x] 参考 pi：事件流 + SSE、tool 钩子、执行模式、content / data、会话树（分叉、导出轨迹）、AGENTS.md
 - [x] 编排换成 pi / Claude Code 式主循环：SKILL.md 渐进加载、生命周期钩子、规则策略 / 大模型两种驱动，去掉 LangGraph
-- [ ] 用大模型驱动主循环跑一遍两套用例，和规则策略对比（需要 API key）
+- [ ] 用大模型驱动主循环跑一遍两套用例，和规则策略对比（第一次跑暴露的 3 个环境问题已修，见 Bad Case 4；待重跑）
+- [x] 抽出通用 `agent_harness`；入口分流；第二个领域（截止日期提醒，含删除确认和主动提醒）
+- [x] Plan：`todo_write` + 定期回看；一句话多品类按计划逐项推荐
+- [x] 四层文件记忆（global / project / user / session），通过 context 钩子加载
+- [x] skill 迭代工具（版本对比 + 抽样）、bad case 回流、门控拦截优先的错误归因
+- [ ] 大模型驱动下的 skill 消融（规则策略不读 SKILL.md 正文，规则下裸工具和 skill 指标相同）
+- [ ] 图谱记忆（mem0 / 图存储）；主动推荐接邮件、日历；用会话轨迹 + 评测判分做 SFT / GRPO
 - [ ] 多副本部署：会话快照、会话锁、会话归属和幂等缓存放进 Redis
 - [ ] 属性同义改写（“crimson” vs “red”）的核验
 - [ ] 记忆加时间衰减；一次性需求改由 LLM 判断作用范围
@@ -259,10 +302,15 @@ python -m shopping_agent.tools                               # 重新生成 docs
 ## 目录结构
 
 ```text
-src/shopping_agent/   核心代码
+src/agent_harness/    通用 harness（主循环、工具网关、skill、计划、权限、记忆、分流）
+src/shopping_agent/   购物领域
+src/deadline_agent/   截止日期提醒领域
+src/personal_agent/   组装：两个领域挂到一个入口
 data/products.json    模拟商品库（39 个商品，含价格冲突、缺货、信息过期、字段缺失等情况）
 eval/                 评测用例与脚本
 tests/                单元测试、端到端测试、API 测试（含 ShoppingBench 离线夹具）
+docs/harness.md       通用 harness：为什么共享、分层、门控、计划、四层记忆、分流
+docs/iteration_story.md       迭代过程（v1 固定流程 -> 共享 harness），已做 / 计划分开
 docs/design.md        设计说明
 docs/context_compression.md   上下文压缩
 docs/long_term_memory.md      L0–L3 长期记忆
@@ -280,4 +328,5 @@ docs/interview_followups.md   面试追问与对应的工程改进
 
 - [ShoppingBench](https://github.com/yjwjy/ShoppingBench)（Apache-2.0）：沙箱、测试任务和评测口径。本项目没有复制它的代码，只按它的接口和评分规则重新实现了客户端和本地评分。
 - [TencentDB Agent Memory](https://github.com/Tencent/TencentDB-Agent-Memory)：L0–L3 分层、可追溯、BM25 + 向量 RRF 召回的思路。取舍见 [docs/long_term_memory.md](docs/long_term_memory.md)。
+- [learn-claude-code](https://github.com/shareAI-lab/learn-claude-code)：“主循环不变，每次只加一个机制”的思路，TodoWrite 的定期提醒、权限、钩子、skill 加载。
 - [pi](https://github.com/badlogic/pi-mono)（MIT）和 Claude Code：主循环、模型接口、生命周期钩子、Agent Skills（SKILL.md 渐进加载）、并行执行模式、content / details 分开的工具结果、事件流、工具结果清理、JSONL 会话树和分叉、AGENTS.md。只借设计，没有复制代码。借了什么、没借什么见 [docs/pi_reference.md](docs/pi_reference.md)。

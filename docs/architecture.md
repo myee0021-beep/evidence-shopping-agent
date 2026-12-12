@@ -1,5 +1,7 @@
 # 架构：pi / Claude Code 式主循环
 
+> 通用部分（主循环、工具网关、skill、计划、权限、记忆、分流）已经抽到 `src/agent_harness/`，见 [harness.md](harness.md)。本文讲购物领域怎么用它。
+
 代码：[`loop.py`](../src/shopping_agent/loop.py)（主循环和钩子）、[`model.py`](../src/shopping_agent/model.py)（模型）、
 [`tools.py`](../src/shopping_agent/tools.py)（工具和网关）、[`skills.py`](../src/shopping_agent/skills.py) + [`skill_library/`](../src/shopping_agent/skill_library/)（SKILL.md）。
 

@@ -22,15 +22,23 @@ python eval/regression.py      # 回归门禁：任何一层指标比 eval/basel
 
 ## 代码地图
 
+三层：`src/agent_harness/`（通用，不 import 任何领域代码）→ `src/shopping_agent/`、`src/deadline_agent/`（领域模块）→ `src/personal_agent/`（组装 + 分流）。设计见 `docs/harness.md`。
+
 | 想改什么 | 去哪里 |
 | --- | --- |
+| 主循环、钩子、门控、预算 | `src/agent_harness/loop.py`（所有领域共用，改了要跑全部测试） |
+| 工具网关（校验、超时、重试、并行、trace） | `src/agent_harness/tools.py` |
+| 计划 / 权限 / 文件记忆 / 分流 | `agent_harness/todo.py`、`permissions.py`、`memory_files.py`、`router.py` |
+| 加一个新领域 | 照 `src/deadline_agent/agent.py`：`ToolRegistry` 注册工具、写 `skill_library/<name>/SKILL.md`、写模型（规则策略或 `OpenAIModel`）、继承 `Agent`；在 `personal_agent/__init__.py` 加一条 `Route`；`pyproject.toml` 的 package-data 加上 SKILL.md |
+| 改 skill 并验证 | 复制到 `eval/skill_versions/<新版>/` 改，`python eval/skill_iterate.py --versions <旧> <新>` 对比、看抽样失败，再覆盖回去 |
+| 失败轮次回流进评测集 | `python eval/harvest_badcases.py eval/results/<用例>/failed_traces.jsonl`，人工补 expect、标 accept，再 `--accept` |
 | 加一个下游能力（tool） | `src/shopping_agent/tools.py`：参数模型 + `@tool(...)`；写操作设 `idempotent=False`，有先后依赖设 `execution_mode="sequential"`；然后 `python -m shopping_agent.tools` 重新生成 `docs/tools.md` 的参数表 |
 | 加一类任务（skill） | 新建 `src/shopping_agent/skill_library/<name>/SKILL.md`（name、description、allowed-tools、操作说明）；在 `skills.py` 的 `_RULES` 里加规则策略的匹配条件和优先级；在 `tests/test_skills_state.py::test_select_skill` 加用例；更新 `docs/skills.md` |
 | 改约束合并规则 | `src/shopping_agent/state_delta.py`，只改 `apply_delta`，它必须保持纯函数 |
 | 改重试 / 重规划 / 追问的判断 | `src/shopping_agent/recovery.py` 的 `should_retry` 和 `decide` |
 | 在 tool 调用前后插逻辑（权限、审计、脱敏） | 写一个 PreToolUse / PostToolUse 钩子，传给 `build_agent(hooks=ToolHooks(before=[...], after=[...]))`，不要改网关；用户输入和结束前的检查用 `AgentHooks(user_prompt_submit=[...], stop=[...])` |
-| 主循环 | `src/shopping_agent/loop.py`；下一步做什么由模型决定（规则策略在 `model.py`），循环本身只负责执行、钩子和收尾。下游调用统一走工具 + `acall_tool` |
-| HTTP 接口 | `service.py`（逻辑）、`server.py`（路由）、`client.py`（SDK） |
+| 购物领域的钩子和收尾 | `src/shopping_agent/loop.py`（`AgentRuntime` 继承 harness 的 `Agent`）；下一步做什么由模型决定（规则策略在 `model.py`） |
+| HTTP 接口 | `service.py`（逻辑）、`server.py`（路由，含 `/v1/assistant/*` 分流入口）、`client.py`（SDK） |
 
 ## 约定
 
