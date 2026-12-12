@@ -1,6 +1,6 @@
 """工具注册表 + 统一的调用网关。所有领域共用。
 
-每个 Agent 有自己的 ToolRegistry（购物、截止日期提醒……），网关只有一份：
+每个 Agent 有自己的 ToolRegistry，网关只有一份：
 
 1. **参数**：pydantic 校验，失败直接返回 invalid_args，不调下游，也不重试；
 2. **PreToolUse 门控**（参考 Claude Code PreToolUse / pi beforeToolCall）：依次执行，

@@ -4,28 +4,27 @@
 
 > 个人学习项目。商品数据全部为模拟数据（`data/products.json`），链接指向 `example.com`，与任何真实平台无关。
 
-## 现在的形态：一个共享 harness，上面挂多个领域
+## 现在的形态：购物 Agent 跑在一个通用 harness 上
 
 ```
 网页端一个入口 /v1/assistant/chat ──> Router（关键词 + 会话粘性 + 可选分类器）
-                                        ├── 购物 Agent        （5 个商品工具、6 个 skill、证据层、约束合并、长期记忆）
-                                        └── 截止日期 Agent    （3 个工具、1 个 skill；删除需确认；到期主动提醒）
+                                        ├── 购物 Agent    （13 个工具、两层 6 个 skill、证据层、约束合并、长期记忆）
+                                        └── 没命中：通用回复（其他场景不在这个仓库里）
                                                  │
-                    都跑在 src/agent_harness/ 上：ReAct 主循环、工具网关、SKILL.md 渐进披露、
+                    跑在 src/agent_harness/ 上：ReAct 主循环、工具网关、SKILL.md 渐进披露、
                     todo 计划 + 定期回看、门控（入口 / 工具 / 输出 / 预算）、四层文件记忆、trace
 ```
 
-最初每个能力是各自的执行流程，后来把通用部分抽成 `agent_harness`，购物变成领域模块，再写一个截止日期提醒证明复用（不到 250 行）。
+最初购物 Agent 自带一套执行流程，后来把通用部分抽成 `agent_harness`（不 import 任何购物代码），购物变成挂在上面的领域模块；
+`tests/test_harness.py` 用一个非购物的小场景（记笔记）证明 harness 可以直接复用。
 为什么这样拆见 [docs/harness.md](docs/harness.md)，一步步怎么迭代过来的见 [docs/iteration_story.md](docs/iteration_story.md)。
 
 ```python
 from personal_agent import build_personal_agent
 pa = build_personal_agent()
 pa.chat("u1", "t1", "想买个500以内的蓝牙耳机，不要小米")   # -> 购物
-pa.chat("u1", "t1", "第二个怎么样")                       # -> 还在购物（粘性）
-pa.chat("u1", "t1", "ICLR 投稿 2027-01-30 截止")          # -> 截止日期
-pa.chat("u1", "t1", "删掉 ICLR")                          # -> 要删除「ICLR」吗？回复“确认”就删。
-pa.proactive("u1")                                        # -> 主动提醒快到期的事项
+pa.chat("u1", "t1", "第二个怎么样")                       # -> 还在购物（会话粘性）
+pa.chat("u1", "t2", "你好")                               # -> 通用回复
 ```
 
 ## 面试复盘
@@ -301,7 +300,7 @@ python -m shopping_agent.tools                               # 重新生成 docs
 - [x] 参考 pi：事件流 + SSE、tool 钩子、执行模式、content / data、会话树（分叉、导出轨迹）、AGENTS.md
 - [x] 编排换成 pi / Claude Code 式主循环：SKILL.md 渐进加载、生命周期钩子、规则策略 / 大模型两种驱动，去掉 LangGraph
 - [x] 用大模型（DeepSeek）驱动主循环跑两套用例：第一次有效结果和逐条归因见 [Bad Case 5](docs/bad_cases.md)，修复后待 k=3 重跑
-- [x] 抽出通用 `agent_harness`；入口分流；第二个领域（截止日期提醒，含删除确认和主动提醒）
+- [x] 抽出通用 `agent_harness`；网页端入口分流到购物
 - [x] Plan：`todo_write` + 定期回看；一句话多品类按计划逐项推荐
 - [x] 四层文件记忆（global / project / user / session），通过 context 钩子加载
 - [x] skill 迭代工具（版本对比 + 抽样）、bad case 回流、门控拦截优先的错误归因
@@ -319,8 +318,7 @@ python -m shopping_agent.tools                               # 重新生成 docs
 ```text
 src/agent_harness/    通用 harness（主循环、工具网关、skill、计划、权限、记忆、分流）
 src/shopping_agent/   购物领域
-src/deadline_agent/   截止日期提醒领域
-src/personal_agent/   组装：两个领域挂到一个入口
+src/personal_agent/   入口分流（现在只有购物）
 data/products.json    模拟商品库（39 个商品，含价格冲突、缺货、信息过期、字段缺失等情况）
 eval/                 评测用例与脚本
 tests/                单元测试、端到端测试、API 测试（含 ShoppingBench 离线夹具）

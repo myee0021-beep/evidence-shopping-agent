@@ -1,6 +1,6 @@
 """入口分流：一个对话入口（网页端），按消息内容分给不同的领域 Agent。
 
-    用户 -> PersonalAgent.achat() -> Router.route() -> 购物 Agent / 截止日期 Agent / 通用回复
+    用户 -> PersonalAgent.achat() -> Router.route() -> 购物 Agent / （其他场景） / 通用回复
                                                     （都跑在同一个 harness 上）
 
 路由规则（按顺序）：
@@ -9,8 +9,6 @@
 3. 分类器（可选）：比如让大模型从领域描述里选一个；
 4. 都不行：通用回复，说明能做什么。
 
-主动推荐（proactive）：定时任务调用 PersonalAgent.proactive(user_id)，每个领域 Agent 有 proactive() 就问一遍，
-不需要用户先开口（比如“ICLR 投稿还剩 3 天”）。
 """
 
 from __future__ import annotations
@@ -55,7 +53,7 @@ class Router:
 @dataclass
 class PersonalAgent:
     router: Router
-    general_reply: str = "我可以帮你挑选和比较商品，或者记录、提醒截止日期。想做哪件事？"
+    general_reply: str = "我可以帮你挑选和比较商品，告诉我想买什么、预算多少就行。"
     _last: dict[str, str] = field(default_factory=dict)
 
     async def achat(self, user_id: str, thread_id: str, query: str, request_id: str | None = None) -> dict[str, Any]:
@@ -72,11 +70,3 @@ class PersonalAgent:
         from .tracing import run_sync
 
         return run_sync(self.achat(user_id, thread_id, query))
-
-    def proactive(self, user_id: str) -> list[dict[str, str]]:
-        out = []
-        for r in self.router.routes:
-            fn = getattr(r.agent, "proactive", None)
-            if fn is not None:
-                out += [{"domain": r.name, "text": t} for t in fn(user_id)]
-        return out

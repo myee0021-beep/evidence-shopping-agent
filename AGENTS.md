@@ -25,14 +25,14 @@ python eval/regression.py      # 回归门禁：任何一层指标比 eval/basel
 
 ## 代码地图
 
-三层：`src/agent_harness/`（通用，不 import 任何领域代码）→ `src/shopping_agent/`、`src/deadline_agent/`（领域模块）→ `src/personal_agent/`（组装 + 分流）。设计见 `docs/harness.md`。
+三层：`src/agent_harness/`（通用，不 import 任何领域代码）→ `src/shopping_agent/`（购物领域）→ `src/personal_agent/`（入口分流）。设计见 `docs/harness.md`。
 
 | 想改什么 | 去哪里 |
 | --- | --- |
 | 主循环、钩子、门控、预算 | `src/agent_harness/loop.py`（所有领域共用，改了要跑全部测试） |
 | 工具网关（校验、超时、重试、并行、trace） | `src/agent_harness/tools.py` |
 | 计划 / 权限 / 文件记忆 / 分流 | `agent_harness/todo.py`、`permissions.py`、`memory_files.py`、`router.py` |
-| 加一个新领域 | 照 `src/deadline_agent/agent.py`：`ToolRegistry` 注册工具、写 `skill_library/<name>/SKILL.md`、写模型（规则策略或 `OpenAIModel`）、继承 `Agent`；在 `personal_agent/__init__.py` 加一条 `Route`；`pyproject.toml` 的 package-data 加上 SKILL.md |
+| 接一个新场景 | 在 `agent_harness` 上建 Agent（`ToolRegistry` 注册工具、写 `skill_library/<name>/SKILL.md`、写模型、继承 `Agent`，可参考 `tests/test_harness.py` 里的小例子），再在 `personal_agent/__init__.py` 加一条 `Route` |
 | 改 skill 并验证 | 复制到 `eval/skill_versions/<新版>/` 改，`python eval/skill_iterate.py --versions <旧> <新>` 对比、看抽样失败，再覆盖回去 |
 | 失败轮次回流进评测集 | `python eval/harvest_badcases.py eval/results/<用例>/failed_traces.jsonl`，人工补 expect、标 accept，再 `--accept` |
 | 加一个下游能力（tool） | `src/shopping_agent/tools.py`：参数模型 + `@tool(...)`；写操作设 `idempotent=False`，有先后依赖设 `execution_mode="sequential"`；然后 `python -m shopping_agent.tools` 重新生成 `docs/tools.md` 的参数表 |

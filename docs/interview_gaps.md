@@ -29,7 +29,7 @@
 > 所有场景**共享同一个 harness**（主循环、工具网关、skill 加载、门控、记忆、trace），每个场景只提供自己的工具、skill 和钩子。
 > 购物单独成模块，是因为它有一组别的场景没有的东西：商品工具、价格和库存的证据校验、硬约束不能放宽、跳转商品链接。
 
-**仓库里**：`src/agent_harness/`（共享）、`src/shopping_agent/` 和 `src/deadline_agent/`（两个场景）、`agent_harness/router.py`（入口分流）。见 [harness.md](harness.md) 第 1、8 节。
+**仓库里**：`src/agent_harness/`（共享）、`src/shopping_agent/`（购物场景）、`agent_harness/router.py`（入口分流）。见 [harness.md](harness.md) 第 1、8 节。
 
 ### Q2 第一版 workflow 里，“3000 以内的冰箱”是怎么检索的？召回还是过滤？（平台方向那场）
 

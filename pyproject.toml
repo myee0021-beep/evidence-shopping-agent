@@ -22,7 +22,6 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 shopping_agent = ["skill_library/*/SKILL.md"]
-deadline_agent = ["skill_library/*/SKILL.md"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

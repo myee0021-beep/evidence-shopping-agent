@@ -1,7 +1,7 @@
 # 通用 Agent Harness：为什么共享、共享了什么
 
 > 一句话：**Agent = 模型 + harness**。模型负责“下一步做什么”，harness 负责“让它能做、做得安全、做完能看清楚”。
-> 这个仓库把 harness 抽成 `src/agent_harness/`，购物和截止日期提醒都是挂在上面的领域模块，由一个入口分流。
+> 这个仓库把 harness 抽成 `src/agent_harness/`，购物是挂在上面的领域模块，由一个入口分流。
 
 ## 1. 为什么不是“每个模块一个独立 Agent”
 
@@ -31,17 +31,16 @@ agent_harness/          通用：任何领域都要的东西（不 import 任何
 ├── todo.py             todo_write 计划 + 每 N 步不更新就提醒
 ├── permissions.py      权限门控 allow / confirm / deny + “确认”授权
 ├── memory_files.py     四层文件记忆（global / project / user / session），通过 context 钩子加载
-├── router.py           入口分流 + 主动提醒（PersonalAgent）
+├── router.py           入口分流（PersonalAgent）
 ├── model.py            模型协议 + OpenAI 兼容 function calling（每个事件循环一个客户端）
 ├── tracing.py / store.py / errors.py
 │
 shopping_agent/         领域：购物（13 个工具、两层 6 个 skill、规则策略、证据层、约束合并、长期记忆、HTTP 服务）
-deadline_agent/         领域：截止日期提醒（3 个工具、1 个 skill、规则策略，不到 250 行）
-personal_agent/         组装：两个领域挂到一个 Router 上
+personal_agent/         入口：Router 分流（现在只有购物，没命中给通用回复）
 ```
 
-第二个领域的意义是**证明复用**：截止日期 Agent 只写了工具、一个 SKILL.md、一个规则策略和组装代码，
-主循环、门控、skill 加载、会话快照、trace 全部现成；删除操作需要确认，直接用了 `permission_hook`。
+复用怎么证明：`tests/test_harness.py` 用一个和购物无关的小场景（记笔记，自己的工具和脚本模型）跑同一个 harness，
+主循环、门控、权限确认、todo 提醒、记忆文件都不用改；新场景接进入口 = 在 Router 里加一条 Route。
 
 ## 3. 主循环就是 ReAct
 
@@ -79,7 +78,7 @@ Plan、Skills、记忆都不是另一套引擎，而是挂在循环上的**工�
 | 位置 | 门控 | 实现 | 例子 |
 | --- | --- | --- | --- |
 | 入口 | `user_prompt_submit` | `guard_hook`、`confirmation_hook` | 套话（问系统提示、进货价）直接拦截；“确认”把待确认的工具放行一次 |
-| 工具 | PreToolUse | `skill_allowlist_hook`、`permission_hook`、`hard_constraint_hook` | skill 没声明的工具不能调；删除截止日期需要确认；模型漏传的硬约束补回去 |
+| 工具 | PreToolUse | `skill_allowlist_hook`、`permission_hook`、`hard_constraint_hook` | skill 没声明的工具不能调；写操作可以设成需要用户确认；模型漏传的硬约束补回去 |
 | 输出 | `stop` | `fact_check` | 回复里的价格必须是证据层核验过的，不是就打回重写 |
 | 预算 | `max_steps` | 循环 | 购物一轮最多 20 步，超了兜底 |
 
@@ -114,18 +113,17 @@ skill 白名单按**调用那一刻**已加载的 skill 判断（主循环放进
 还没做的：图谱化记忆（mem0 / 图数据库，把“用户—品类—品牌—预算”存成边，支持“上次买的那个牌子”这类多跳回忆）。
 现在的设计里它只需要换掉 user 层的读写，`context` 钩子接口不变。
 
-## 8. 入口分流和主动提醒
+## 8. 入口分流
 
 ```
 网页端一个对话框 -> /v1/assistant/chat -> Router
-    1. 关键词打分（品类、品牌、“推荐 / 预算” -> 购物；“截止 / 投稿 / deadline” -> 截止日期）
+    1. 关键词打分（品类、品牌、“推荐 / 预算 / 对比” -> 购物）
     2. 粘性：没有领域词（“第二个怎么样”“确认”）就留在这个会话上一轮的领域
-    3. 可选分类器（比如让大模型从领域描述里选）
+    3. 可选分类器（比如让大模型从各场景的描述里选）
     4. 都不中：通用回复，说明能做什么
-定时任务 -> /v1/assistant/proactive -> 每个领域 Agent 的 proactive()（比如“ICLR 投稿还剩 5 天”）
 ```
 
-分流放在 harness 外面一层，领域 Agent 互相不知道对方存在；共享的只有 `KVStore`（不同命名空间）。
+分流放在 harness 外面一层，场景 Agent 互相不知道对方存在。
 
 ## 9. 和参考项目的对应
 
@@ -141,4 +139,4 @@ skill 白名单按**调用那一刻**已加载的 skill 判断（主循环放进
 | 会话树 | `shopping_agent/sessions.py` | — | pi 的 JSONL session tree |
 
 没做的：子 Agent（上下文隔离）、后台任务、多 Agent 团队、MCP。个人助理现阶段的领域少，分流比子 Agent 简单可控；
-领域变多、单个任务需要跨领域时（“查一下 deadline 前能到货的键盘”），再考虑主 Agent + 子 Agent。
+场景变多、单个任务需要跨场景时（“下周出差前能到货的键盘”要同时看日程和购物），再考虑主 Agent + 子 Agent。
