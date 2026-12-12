@@ -18,3 +18,4 @@
 {"id": "c18_add_feature", "tags": ["跨轮记忆"], "turns": [{"user": "推荐手机，3000以内", "expect": {"route": "recommend"}}, {"user": "要长续航的", "expect": {"route": "recommend", "memory": {"features": ["长续航"], "budget_max": 3000}}}]}
 {"id": "c19_missing_field", "tags": ["证据缺失"], "turns": [{"user": "800以上的机械键盘", "expect": {"route": "recommend", "constraints": {"budget_min": 800}, "relevant": ["K05"]}}]}
 {"id": "c20_compare_these_two", "tags": ["指代消解", "商品对比"], "turns": [{"user": "推荐几款跑鞋", "expect": {"route": "recommend"}}, {"user": "这两个哪个好", "expect": {"route": "compare"}}]}
+{"id": "c21_plan_multi_category", "tags": ["计划", "多品类"], "turns": [{"user": "帮我挑一副500以内的降噪耳机，再来一把300以内的机械键盘", "expect": {"route": "recommend", "shown_categories": ["机械键盘", "蓝牙耳机"], "todos_completed": 2, "tools": ["todo_write", "search_products", "verify_evidence", "show_products"]}}, {"user": "第四个怎么样", "expect": {"route": "detail"}}]}

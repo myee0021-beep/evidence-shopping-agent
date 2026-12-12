@@ -61,8 +61,12 @@ def hard_ok(pid: str, out: dict, catalog) -> bool:
     按商品库里的真实值判（详情页价格、真实库存），不用 Agent 自己的证据记录：
     否则关掉证据层后，Agent 相信列表价，评测也跟着相信列表价，等于让考生自己改卷。
     """
-    c = {k: v for k, v in out["constraints"].items() if k not in out.get("relaxed", [])}
     p = catalog[pid]
+    plan = out.get("plan_constraints") or {}
+    if p.category in plan:  # 计划模式：每个品类按它自己的约束判
+        c = plan[p.category]
+    else:
+        c = {k: v for k, v in out["constraints"].items() if k not in out.get("relaxed", [])}
     price = true_price(p)
     return (
         p.category == c.get("category")
@@ -173,6 +177,12 @@ def run(args) -> dict:
                         fails.append(f"推荐里出现了排除品牌 {b}")
                 if "shown_brands_only" in exp and any(catalog[p].brand not in exp["shown_brands_only"] for p in shown):
                     fails.append(f"推荐里出现了限定之外的品牌")
+                if "shown_categories" in exp and sorted({catalog[p].category for p in shown}) != sorted(exp["shown_categories"]):
+                    fails.append(f"推荐的品类 {sorted({catalog[p].category for p in shown})} 期望 {exp['shown_categories']}")
+                if "todos_completed" in exp:
+                    todos = out.get("todos", [])
+                    ok = len(todos) == exp["todos_completed"] and all(t["status"] == "completed" for t in todos)
+                    ok or fails.append(f"todos={[(t['content'], t['status']) for t in todos]} 期望 {exp['todos_completed']} 项全部完成")
                 if exp.get("cheaper_than_prev_top") and prev_top_price is not None:
                     prices = [true_price(catalog[p]) for p in shown]
                     if not prices or max(prices) >= prev_top_price:

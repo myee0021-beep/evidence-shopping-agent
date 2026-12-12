@@ -24,7 +24,9 @@ class Settings:
     agent_model: str = "rules"
     # 一轮结束后清理这一轮的工具调用和结果（先归档到 L0，可用 recall_context 取回），参考 Claude Code 的工具结果清理
     clear_tool_history: bool = True
-    todo_nag_every: int = 3  # 有没做完的待办、模型连续几步没更新时，往工具结果里塞一条提醒
+    # 有没做完的待办、模型连续几步没更新时，往工具结果里塞一条提醒。learn-claude-code 用 3 步；
+    # 购物的一项待办是一个品类的完整商品发现（约 5 步），3 步会在一项没做完时就催，所以用 6
+    todo_nag_every: int = 6
     memory_dir: str | None = None  # 用户层、会话层记忆文件的落盘目录；不设只存内存
 
     @property

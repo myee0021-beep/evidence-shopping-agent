@@ -2,8 +2,8 @@
   "case_file": "cases.jsonl",
   "parser": "rules",
   "k": 1,
-  "cases": 20,
-  "turns": 32,
+  "cases": 21,
+  "turns": 34,
   "metrics": {
     "检索召回 retrieval_recall": 1.0,
     "硬约束满足率 hard_constraint_satisfaction": 1.0,
@@ -17,22 +17,23 @@
     "稳定性 pass^1": 1.0
   },
   "latency_ms": {
-    "end_to_end_p50": 1.91,
-    "end_to_end_p95": 2.86,
+    "end_to_end_p50": 2.7,
+    "end_to_end_p95": 4.03,
     "per_component_p50": {
-      "model_step": 0.04,
+      "model_step": 0.12,
       "tool:update_shopping_state": 0.08,
       "tool:load_skill": 0.02,
-      "tool:search_products": 0.05,
+      "tool:search_products": 0.06,
       "tool:get_product_detail": 0.02,
       "tool:verify_evidence": 0.02,
-      "tool:show_products": 0.07,
-      "tool:compare_products": 0.045
+      "tool:show_products": 0.08,
+      "tool:compare_products": 0.06,
+      "tool:todo_write": 0.03
     }
   },
   "cost": {
-    "avg_window_tokens": 749,
-    "max_window_tokens": 1010,
+    "avg_window_tokens": 798,
+    "max_window_tokens": 1054,
     "compactions": 0,
     "llm_usage": {}
   },

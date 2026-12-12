@@ -80,8 +80,18 @@ def render_reply(s: dict[str, Any], catalog: Catalog) -> str:
             lines.append("以下商品部分信息不完整或可能已过期，下单前请以商品页为准：")
         else:
             lines.append("根据你的要求，推荐这几款：")
-        for i, pid in enumerate(s["shown"], 1):
-            lines += card(i, pid, catalog, evidence[pid])
+        if s.get("plan_results"):  # 计划：按品类分组，序号连续
+            i = 0
+            for r in s["plan_results"]:
+                lines.append(f"【{r['category']}】")
+                if not r["shown"]:
+                    lines.append("在你的条件下没有找到可以放心推荐的商品。" if r["reason"] != "service_unavailable" else SERVICE_DOWN_REPLY)
+                for pid in r["shown"]:
+                    i += 1
+                    lines += card(i, pid, catalog, evidence[pid])
+        else:
+            for i, pid in enumerate(s["shown"], 1):
+                lines += card(i, pid, catalog, evidence[pid])
     elif route == "compare":
         cmp = s["comparison"]
         lines.append("对比如下：")

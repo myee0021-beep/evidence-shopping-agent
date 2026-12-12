@@ -137,6 +137,37 @@ def rule_parse(text: str) -> TurnParse:
     return p
 
 
+SPLIT_RE = re.compile(r"[，,；;。]|和|还有|以及|另外|再来|再要|顺便")
+
+
+def split_subrequests(text: str) -> list[TurnParse]:
+    """一句话里要了多个品类（“500 以内的降噪耳机，再来一把 300 以内的机械键盘”）时，拆成每个品类一个子需求。
+
+    先按连接词切成片段，每段单独解析；没提品类的片段并到前一个品类上。只有一个品类时返回 [整句的解析结果]。
+    “各 500 以内”这种写在最后、对所有品类生效的预算，补给没有自己预算的子需求。
+    """
+    whole = rule_parse(text)
+    parts: list[TurnParse] = []
+    for seg in (x for x in SPLIT_RE.split(text) if x and x.strip()):
+        p = rule_parse(seg)
+        if p.category and all(q.category != p.category for q in parts):
+            parts.append(p)
+        elif parts:  # 没提品类：属于前一个品类（比如“要降噪的”）
+            prev = parts[-1]
+            prev.budget_max = prev.budget_max if prev.budget_max is not None else p.budget_max
+            prev.budget_min = prev.budget_min if prev.budget_min is not None else p.budget_min
+            prev.features = sorted(set(prev.features) | set(p.features))
+            prev.brands_exclude = sorted(set(prev.brands_exclude) | set(p.brands_exclude))
+            prev.brands_include = list(dict.fromkeys(prev.brands_include + p.brands_include))
+    if len(parts) < 2:
+        return [whole]
+    if "各" in text and whole.budget_max is not None:
+        for p in parts:
+            if p.budget_max is None:
+                p.budget_max = whole.budget_max
+    return parts
+
+
 def merge_constraints(prev: dict[str, Any], p: TurnParse) -> dict[str, Any]:
     """把本轮解析结果合并进跨轮约束。规则见 state_delta.py（delta_from_parse + apply_delta）。"""
     from .state_delta import apply_delta, delta_from_parse

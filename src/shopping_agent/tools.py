@@ -330,19 +330,23 @@ def show_products(a: ShowArgs, ctx: ToolContext) -> dict[str, Any]:
         shown.append(pid)
     if not shown:
         return {"shown": [], "rejected": rejected, "cards": [], "route": None}
-    conf = round(mean(s["evidence"][p]["confidence"] for p in shown), 2)
+    # 同一轮里多次展示（计划里每个品类各展示一次）就累加，序号接着往下排，“第四个”能指到第二个品类的商品
+    before = s["shown"] if s.get("shown_this_turn") else []
+    offset = len(before)
+    all_shown = before + [p for p in shown if p not in before]
+    conf = round(mean(s["evidence"][p]["confidence"] for p in all_shown), 2)
     route = "recommend" if conf >= ctx.settings.min_confidence else "caveat"
-    s["shown"], s["confidence"], s["route_hint"], s["shown_this_turn"] = shown, conf, route, True
+    s["shown"], s["confidence"], s["route_hint"], s["shown_this_turn"] = all_shown, conf, route, True
     s["shown_snapshot"] = {
         "version": s.get("turn", 0),
         "items": [
             {"ord": i, "id": pid, "title": ctx.catalog[pid].title, "price": s["evidence"][pid]["verified_price"]}
-            for i, pid in enumerate(shown, 1)
+            for i, pid in enumerate(all_shown, 1)
         ],
     }
     from .render import card
 
-    cards = [line for i, pid in enumerate(shown, 1) for line in card(i, pid, ctx.catalog, s["evidence"][pid])]
+    cards = [line for i, pid in enumerate(shown, offset + 1) for line in card(i, pid, ctx.catalog, s["evidence"][pid])]
     return {"shown": shown, "rejected": rejected, "cards": cards, "route": route, "confidence": conf}
 
 

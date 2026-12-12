@@ -68,6 +68,7 @@ PER_TURN = {
     "constraint_diff": {"added": {}, "changed": {}, "removed": []}, "deltas": [], "notes": [], "route": None,
     "route_hint": None, "shown_this_turn": False, "confidence": 0.0, "fallback_reason": None, "decision": None,
     "nearest": None, "nearest_candidates": [], "tools_called": [], "policy": None, "parser": None, "memory_hits": [],
+    "plan_results": [], "plan_constraints": {},
 }
 
 def pinned_state(state: dict[str, Any]) -> list[dict[str, Any]]:

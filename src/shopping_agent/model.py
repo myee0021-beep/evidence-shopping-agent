@@ -24,7 +24,7 @@ from .recovery import Action, Situation, decide
 from .render import render_reply
 from .skills import SkillInput, select_skill
 from .state_delta import apply_delta, delta_from_parse
-from .understanding import TurnParse, rule_parse
+from .understanding import TurnParse, rule_parse, split_subrequests
 
 # 软约束的放宽顺序：先放宽属性，再放宽指定品牌。预算、品类、排除品牌属于硬约束，从不放宽
 RELAX_ORDER = ("features", "brands_include")
@@ -45,6 +45,9 @@ def next_relaxation(s: dict[str, Any]) -> str | None:
 
 class RulePolicy:
     """规则版导购策略。每一步看会话状态处在哪个阶段，返回这一步要调的工具（或最终回复）。
+
+    一句话要了多个品类时进入计划模式（Plan）：先 todo_write 列出每个品类一项，再逐项跑商品发现，
+    每做完一项更新待办，最后按品类分组回复。
 
     商品发现的典型序列（每一行是主循环的一步）：
         update_shopping_state + load_skill(product_discovery)
@@ -97,6 +100,11 @@ class RulePolicy:
             parsed = rule_parse(query)
         s["parser"] = source
 
+        if parsed.intent == "search" and not parsed.refs and not parsed.cheaper:
+            parts = split_subrequests(query)
+            if len(parts) >= 2:
+                return self._start_plan(s, p, parts)
+
         user_delta = delta_from_parse(prev, parsed)
         merged = apply_delta(prev, user_delta).constraints  # 只用来判断品类，真正的合并在工具里做
         refs = list(parsed.refs)
@@ -133,6 +141,68 @@ class RulePolicy:
         }.get(spec.name, "final")
         return calls
 
+    # ---------- 计划模式 ----------
+
+    @staticmethod
+    def _label(part: TurnParse) -> str:
+        bits = [part.category or "商品"]
+        if part.budget_max is not None:
+            bits.append(f"{part.budget_max} 元以内")
+        if part.features:
+            bits.append("、".join(part.features))
+        return "（".join([bits[0], "，".join(bits[1:]) + "）"]) if len(bits) > 1 else bits[0]
+
+    def _todos(self, p: dict, current: int) -> list[dict]:
+        return [
+            {"content": f"推荐{label}", "status": "completed" if i < current else "in_progress" if i == current else "pending"}
+            for i, label in enumerate(p["labels"])
+        ]
+
+    def _start_plan(self, s: dict, p: dict, parts: list[TurnParse]) -> list:
+        s["refs"], s["clarify_reason"], s["focus"] = [], None, []
+        p["plan"], p["idx"] = [x.model_dump() for x in parts], 0
+        p["labels"] = [self._label(x) for x in parts]
+        calls: list = [("todo_write", {"items": self._todos(p, 0)})]
+        if "skills" in self.ablate:
+            s["skill"], s["intent"] = "product_discovery", "search"
+        else:
+            calls.append(("load_skill", {"name": "product_discovery"}))
+        p["stage"] = "plan_sub"
+        return calls
+
+    def _plan_sub(self, s: dict, p: dict) -> list:
+        """开始计划里的下一项：清掉上一项的检索状态，写这个品类的约束。"""
+        s.update(candidates=[], fetched=[], relaxed=[], replan_count=0, tool_errors=[], nearest=None,
+                 nearest_candidates=[], decision=None)
+        part = TurnParse(**p["plan"][p["idx"]])
+        prev = {} if "state" in self.ablate else s.get("constraints", {})
+        p["shown_before"] = len(s["shown"]) if s.get("shown_this_turn") else 0
+        p["stage"] = "search"
+        ops = [o.model_dump() for o in delta_from_parse(prev, part).ops]
+        return [("update_shopping_state", {"ops": ops, "source": "user"})]
+
+    def _plan_next(self, s: dict, p: dict) -> list:
+        """计划里的一项做完了：记结果，更新待办，开始下一项或者结束。"""
+        shown = s["shown"][p["shown_before"]:] if s.get("shown_this_turn") else []
+        c = s.get("constraints", {})
+        s["plan_results"].append({
+            "category": c.get("category"), "shown": shown,
+            "reason": None if shown else (s.get("decision") or {}).get("reason", "no_match_under_hard_constraints"),
+        })
+        s["plan_constraints"][c.get("category")] = effective_constraints(s)
+        p["idx"] += 1
+        calls: list = [("todo_write", {"items": self._todos(p, p["idx"])})]
+        if p["idx"] < len(p["plan"]):
+            return calls + self._plan_sub(s, p)
+        p["stage"] = "final"
+        return calls
+
+    def _done(self, p: dict) -> str:
+        """商品发现做完以后去哪：计划模式回到计划，否则结束。"""
+        return "plan_next" if "plan" in p else "final"
+
+    # ---------- 商品发现 ----------
+
     def _search(self, s: dict, p: dict) -> list:
         p["stage"] = "details"
         relax = (p.pop("relax"),) if "relax" in p else ()
@@ -165,18 +235,18 @@ class RulePolicy:
         )
         s["decision"] = {"action": d.action.value, "reason": d.reason}
         if d.action is Action.PROCEED:
-            p["stage"] = "final"
+            p["stage"] = self._done(p)
             return [("show_products", {"product_ids": usable[: self.settings.show_k]})]
         if d.action is Action.REPLAN:
             p["stage"], p["relax"] = "search", d.detail["relax"]
             return []
         c = s.get("constraints", {})
-        if d.reason != "service_unavailable" and c.get("category") and c.get("budget_max") is not None:
+        if d.reason != "service_unavailable" and c.get("category") and c.get("budget_max") is not None and "plan" not in p:
             # 硬约束下没有商品：找忽略预算后最接近的一个，按详情价报价
             p["stage"] = "nearest_detail"
             args = {k: v for k, v in c.items() if k not in ("budget_max", "features", "brands_include")}
             return [("search_products", {**args, "limit": 20, "purpose": "nearest"})]
-        p["stage"] = "final"
+        p["stage"] = self._done(p)
         return []
 
     def _nearest_detail(self, s: dict, p: dict) -> list:
