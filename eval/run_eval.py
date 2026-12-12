@@ -5,6 +5,7 @@
     python eval/run_eval.py --k 3 --llm                  # LLM 解析器，每个用例跑 3 次，算 pass^3
     python eval/run_eval.py --hybrid                     # 规则优先、搞不定才调 LLM
     python eval/run_eval.py --ablate evidence,replan     # 消融：关掉指定模块
+    python eval/run_eval.py --skill-library DIR          # 换一版 skill（SKILL.md 目录）跑，对比 skill 迭代
 
 产出（按用例文件分目录）：
     eval/results/<用例文件名>/summary.json        各项指标
@@ -106,11 +107,14 @@ def run(args) -> dict:
     window_tokens: list[int] = []
     compactions = 0
     case_runs: dict[str, list[bool]] = defaultdict(list)
+    by_tag: dict[str, list[bool]] = defaultdict(list)  # 维度拆分：能力标签（约束抽取、指代消解……）
+    by_cat: dict[str, list[bool]] = defaultdict(list)  # 维度拆分：商品品类
     failed = []
 
     for run_idx in range(args.k):
         for case in cases:
-            agent = build_agent(catalog, settings, KVStore(), None, parser, ablate=ablate, model=model)
+            agent = build_agent(catalog, settings, KVStore(), None, parser, ablate=ablate, model=model,
+                                skill_dir=getattr(args, "skill_library", None))
             user = case.get("user_id", "eval_user")
             prev_top_price = None
             case_ok = True
@@ -190,12 +194,19 @@ def run(args) -> dict:
 
                 turn_ok = not fails
                 m["turn_success"].append(turn_ok)
+                for tag in case.get("tags", []):
+                    by_tag[tag].append(turn_ok)
+                by_cat[out["constraints"].get("category") or "（无品类）"].append(turn_ok)
                 case_ok &= turn_ok
                 if not turn_ok:
                     failed.append(
                         {
                             "case_id": case["id"],
+                            "tags": case.get("tags", []),
                             "run": run_idx,
+                            "skill": out.get("skill"),
+                            "route": out["route"],
+                            "response": out.get("response", ""),
                             "turn": out["turn"],
                             "user": turn["user"],
                             "failures": fails,
@@ -212,6 +223,7 @@ def run(args) -> dict:
         "parser": type(parser).__name__ if parser else "rules",
         "model": model.name if model else "rules",
         "ablate": sorted(ablate),
+        "skill_library": str(getattr(args, "skill_library", None) or "default"),
         "k": args.k,
         "cases": len(cases),
         "turns": len(m["turn_success"]) // args.k,
@@ -238,6 +250,10 @@ def run(args) -> dict:
             "compactions": compactions,
             "llm_usage": dict(getattr(parser, "usage", {}) or {}),
         },
+        "by_dimension": {
+            "按能力标签 tag": {k: {"n": len(v), "turn_success": rate(v)} for k, v in sorted(by_tag.items())},
+            "按品类 category": {k: {"n": len(v), "turn_success": rate(v)} for k, v in sorted(by_cat.items())},
+        },
         "failures_by_stage": dict(_count(f["attribution"] for f in failed)),
         # 主循环异常：按错误信息去重计数，直接告诉你是不是环境 / 接口问题，而不是模型能力问题
         "loop_errors": dict(_count(
@@ -246,6 +262,10 @@ def run(args) -> dict:
     }
 
     stem = Path(args.cases).stem + (f"__no_{'_'.join(sorted(ablate))}" if ablate else "")
+    if getattr(args, "skill_library", None):
+        stem += f"__skills_{Path(args.skill_library).name}"
+    if getattr(args, "out_suffix", ""):
+        stem += f"__{args.out_suffix}"
     out_dir = ROOT / "eval" / "results" / stem
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -270,5 +290,6 @@ if __name__ == "__main__":
     ap.add_argument("--hybrid", action="store_true", help="规则优先、搞不定才调 LLM（需要 LLM_API_KEY）")
     ap.add_argument("--ablate", default="", help="逗号分隔：state,evidence,replan,memory")
     ap.add_argument("--model", default="rules", choices=["rules", "llm"], help="驱动主循环的模型")
+    ap.add_argument("--skill-library", default=None, help="换一版 skill 目录（每个子目录一个 SKILL.md）")
     s = run(ap.parse_args())
     print(json.dumps(s, ensure_ascii=False, indent=2))

@@ -62,6 +62,11 @@ def attribute(trace: list[dict[str, Any]], turn: int, failures: list[str] | None
     # 模型或循环本身出错时，后面的“路由不对”“约束不对”都是它的结果，归到异常
     if any(e["type"] == "turn" and e.get("status") == "error" for e in turn_events(trace, turn)):
         return "exception@loop"
+    # 被门控拦下的工具调用（skill 没声明、权限拒绝）：路由 / 证据不对只是它的后果。
+    # 迭代 skill 时最常见：新版 SKILL.md 的 allowed-tools 漏了一个工具，不这样归因会被误判成“路由错误”。
+    blocked = [e for e in turn_events(trace, turn) if e["type"] == "tool" and e.get("error_kind") == "forbidden"]
+    if blocked:
+        return "skill_or_permission@" + blocked[0]["tool"]
     for f in failures or []:
         for prefix, stage in FAILURE_STAGE:
             if f.startswith(prefix) or prefix in f:
