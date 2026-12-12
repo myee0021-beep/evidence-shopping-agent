@@ -17,6 +17,8 @@ harness 提供主循环（ReAct）、工具网关、门控、skill 加载、待�
 from __future__ import annotations
 
 import json
+import re
+from collections import deque
 from pathlib import Path
 from typing import Any, Callable
 
@@ -61,6 +63,9 @@ SYSTEM_PROMPT = """你是一个基于证据做推荐的购物助手。
 - 品类、预算、排除品牌是硬约束，不能放宽；工具重试后仍失败时如实告诉用户，不要放宽条件；
 - 同一步里互不依赖的工具调用（比如多个商品的详情）一起发起；
 - 商品库里只有这几个品类：蓝牙耳机、手机、跑鞋、机械键盘。写约束和检索时用这些标准名称。"""
+
+# 用户明确要求记住：实时写长期记忆
+REMEMBER_RE = re.compile(r"记住|记一下|以后都|以后也|一直都|永远")
 
 SKILL_RULE = "再按需用 load_skill 加载 skill（加载后才能用它的工具），每一步看结果决定下一步；"
 # 裸工具消融：不能提 load_skill，否则模型会去调一个不存在的工具（第一次大模型评测里裸工具的“工具调用正确率 0%”就是这么来的）
@@ -121,6 +126,8 @@ def hard_constraint_hook(call: ToolCall) -> dict | None:
         args["category"] = c["category"]
     if c.get("brands_exclude"):
         args["brands_exclude"] = sorted(set(args.get("brands_exclude", [])) | set(c["brands_exclude"]))
+    if c.get("specs") and args.get("purpose") != "nearest":  # 尺寸、重量这类硬约束也补回去
+        args["specs"] = {**c["specs"], **(args.get("specs") or {})}
     return {"args": args} if args != call.args else None
 
 
@@ -250,6 +257,7 @@ class AgentRuntime(Agent):
         self.catalog, self.ablate = catalog, frozenset(ablate)
         self.store = store if store is not None else KVStore()
         self.memory = LayeredMemory(self.store)
+        self.pending_memory: deque[dict[str, Any]] = deque()  # deferred 模式下待写的长期记忆
         self.archive = ArchiveStore(self.store)
         self.memory_files = memory_files or MemoryFiles(MEMORY_DIR, settings.memory_dir, project="shopping")
         self.summarizer, self.rewriter = summarizer, rewriter
@@ -324,23 +332,47 @@ class AgentRuntime(Agent):
         return text
 
     def _update_memory(self, s: dict[str, Any], text: str) -> None:
+        """长期记忆的写入时机（三条路径，见 docs/long_term_memory.md）：
+
+        1. 会话状态（短期）：每一步实时写（update_shopping_state），这一轮、下一轮马上要用，不经过这里；
+        2. 用户明确说“记住……”：这里同步写，下一句话就生效；
+        3. 其他（从这句话的约束变化里抽事实）：deferred 模式下进队列，回复返回后再写（flush_memory），不拖慢回复。
+           同一会话的下一轮不依赖它（约束已经在会话状态里），只有新会话预填画像才读它。
+        """
         if "memory" in self.ablate or s["route"] in ("clarify", "guard") or not s.get("constraints", {}).get("category"):
             s["_memory"] = {}
             return None
+        job = {"user_id": s["user_id"], "thread_id": s["thread_id"], "query": s["query"],
+               "diff": s["constraint_diff"], "constraints": dict(s["constraints"]), "turn": s["turn"]}
+        explicit = bool(REMEMBER_RE.search(s["query"]))
+        if getattr(self.settings, "memory_write", "sync") == "deferred" and not explicit:
+            self.pending_memory.append(job)
+            s["_memory"] = {"deferred": True, "queued": len(self.pending_memory)}
+            return None
+        s["_memory"] = {**self._write_memory(job), "explicit": explicit}
+
+    def _write_memory(self, job: dict[str, Any]) -> dict[str, Any]:
         try:
             res = self.memory.record_turn(
-                Caller(user_id=s["user_id"], thread_id=s["thread_id"]), s["query"], s["constraint_diff"], s["constraints"], s["turn"]
+                Caller(user_id=job["user_id"], thread_id=job["thread_id"]), job["query"], job["diff"], job["constraints"], job["turn"]
             )
         except Exception as e:  # noqa: BLE001 - 记忆写失败不影响这一轮的回复
-            s["_memory"] = {"error": f"{type(e).__name__}: {e}"}
-            return None
+            return {"error": f"{type(e).__name__}: {e}"}
         profile = {k: v for k, v in res["profile"].items() if k != "provenance"}
-        self._write_user_memory_file(s, profile)
-        s["_memory"] = {
+        self._write_user_memory_file({"user_id": job["user_id"]}, profile)
+        return {
             "source_ref": res["source_ref"],
             "facts": [f"{f['op']}:{f['text']}({f['scope']})" for f in res["facts"]],
-            "profile": {k: v for k, v in res["profile"].items() if k != "provenance"},
+            "profile": profile,
         }
+
+    def flush_memory(self) -> int:
+        """把排队的长期记忆写掉（服务层在回复返回之后调用；生产上换成消息队列 + 后台 worker）。返回写了几条。"""
+        n = 0
+        while self.pending_memory:
+            self._write_memory(self.pending_memory.popleft())
+            n += 1
+        return n
 
     def _write_user_memory_file(self, s: dict[str, Any], profile: dict[str, Any]) -> None:
         """用户层记忆落盘：把 L3 画像写成一个 Markdown 文件，下次（任何会话）通过上下文钩子加载。"""

@@ -13,8 +13,8 @@ from typing import Any
 
 _NUM = r"(\d+(?:\.\d+)?)"
 UNITS = {  # 单位 -> (标准单位, 换算系数)
-    "kg": ("g", 1000.0), "g": ("g", 1.0),
-    "mm": ("cm", 0.1), "cm": ("cm", 1.0),
+    "kg": ("g", 1000.0), "g": ("g", 1.0), "千克": ("g", 1000.0), "公斤": ("g", 1000.0), "克": ("g", 1.0),
+    "mm": ("cm", 0.1), "cm": ("cm", 1.0), "毫米": ("cm", 0.1), "厘米": ("cm", 1.0),
     "分钟": ("小时", 1 / 60), "min": ("小时", 1 / 60), "小时": ("小时", 1.0), "h": ("小时", 1.0),
     "英寸": ("英寸", 1.0), "mAh": ("mAh", 1.0), "键": ("键", 1.0),
 }
@@ -29,6 +29,24 @@ def normalize_spec(raw: str) -> dict[str, Any]:
     unit_key = next(k for k in UNITS if k.lower() == m.group(2).lower())
     unit, factor = UNITS[unit_key]
     return {"value": round(float(m.group(1)) * factor, 2), "unit": unit, "raw": raw}
+
+
+def spec_violations(specs: dict[str, str], limits: dict[str, dict[str, Any]]) -> list[str]:
+    """数值规格硬约束（尺寸、重量、续航……）：按归一化后的值比较。
+
+    limits = {"重量": {"max": 250, "unit": "g"}}。商品没有这项规格、或单位对不上，记 spec_unknown（无法确认，不能推荐，
+    但要告诉用户“这款缺少重量数据”）；超出范围记 spec_out_of_range。
+    """
+    out = []
+    norm = normalize_specs(specs)
+    for name, lim in limits.items():
+        n = norm.get(name)
+        if n is None or n["value"] is None or (lim.get("unit") and n["unit"] != lim["unit"]):
+            out.append(f"spec_unknown:{name}")
+            continue
+        if (lim.get("max") is not None and n["value"] > lim["max"]) or (lim.get("min") is not None and n["value"] < lim["min"]):
+            out.append(f"spec_out_of_range:{name}")
+    return out
 
 
 def normalize_specs(specs: dict[str, str]) -> dict[str, dict[str, Any]]:

@@ -24,6 +24,11 @@ def passes_hard_filter(p: Product, c: dict[str, Any]) -> bool:
     required = c.get("features") or []
     if any(f not in p.features for f in required):
         return False
+    if c.get("specs"):  # 规格超出范围的直接过滤；缺这项数据的先留着，到证据层标成“无法确认”
+        from .profiling import spec_violations
+
+        if any(v.startswith("spec_out_of_range") for v in spec_violations(p.specs, c["specs"])):
+            return False
     return True
 
 

@@ -28,6 +28,17 @@ pa.chat("u1", "t1", "删掉 ICLR")                          # -> 要删除「ICL
 pa.proactive("u1")                                        # -> 主动提醒快到期的事项
 ```
 
+## 面试复盘
+
+三场面试里关于这个项目暴露的问题（skill / tool 数量前后不一致、schema 放在哪、模型怎么加载 skill、冰箱尺寸场景题、记忆实时还是异步写、
+LangGraph 对比、协程与 contextvars、AI 代码怎么验收、merge 和 rebase……），逐条对应到仓库里补了什么和推荐的回答：
+[docs/interview_gaps.md](docs/interview_gaps.md)。面试前跑一遍：
+
+```bash
+python examples/model_view.py      # 模型每一步看到哪些工具、发出了什么 tool call（包括 load_skill）
+python examples/async_basics.py    # 协程 vs 线程、contextvars 父子 Task、超时取消，结论都是 assert
+```
+
 ## 解决的问题
 
 | 问题 | 本项目的做法 |

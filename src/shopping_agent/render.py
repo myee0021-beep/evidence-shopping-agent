@@ -30,11 +30,17 @@ SERVICE_DOWN_REPLY = "商品服务暂时不可用（已自动重试），这次�
 GENERIC_ERROR_REPLY = "抱歉，系统暂时出了点问题，请稍后再试。"
 
 
-def card(i: int, pid: str, catalog: Catalog, ev: dict[str, Any], reasons: list[str] | None = None) -> list[str]:
+def card(i: int, pid: str, catalog: Catalog, ev: dict[str, Any], reasons: list[str] | None = None,
+         spec_names: list[str] | None = None) -> list[str]:
     p = catalog[pid]
     out = [f"{i}. {p.title}｜{ev['verified_price']} 元｜评分 {p.rating}｜{p.seller}"]
     if p.features:
         out.append(f"   特性：{'、'.join(p.features)}")
+    if spec_names:  # 用户卡了尺寸 / 重量 / 续航，就把这几项归一化后的值亮出来，让用户自己能核对
+        from .profiling import normalize_specs, spec_text
+
+        norm = normalize_specs(p.specs)
+        out.append("   规格：" + "、".join(f"{k} {spec_text(norm[k])}" for k in spec_names if k in norm))
     extra = [r for r in reasons or [] if not r.startswith("评分")]  # 评分已经在第一行了
     if extra:  # Product Recommendation 给的理由：评论好评率、比预算低多少、高频痛点
         out.append(f"   理由：{'；'.join(extra)}")
@@ -73,6 +79,15 @@ def classify_outcome(s: dict[str, Any]) -> tuple[str, str | None]:
     return "fallback", "no_match_under_hard_constraints"
 
 
+def _spec_unknown_note(evidence: dict[str, Any], others: bool = True) -> list[str]:
+    """规格缺数据和“不满足”要分开说：前者是没法确认，不是不符合。"""
+    unknown = sorted({v.split(":", 1)[1] for e in evidence.values() for v in e.get("violations", []) if v.startswith("spec_unknown:")})
+    if not unknown:
+        return []
+    n = sum(any(v.startswith("spec_unknown:") for v in e.get("violations", [])) for e in evidence.values())
+    return [f"（{'另有' if others else '有'} {n} 款商品缺少{'、'.join(unknown)}数据，没法确认是否符合，没有推荐）"]
+
+
 def render_reply(s: dict[str, Any], catalog: Catalog) -> str:
     """规则策略的最终回复（也是大模型回复没通过事实校验时的兜底模板）。"""
     route, reason = classify_outcome(s)
@@ -102,8 +117,10 @@ def render_reply(s: dict[str, Any], catalog: Catalog) -> str:
                     i += 1
                     lines += card(i, pid, catalog, evidence[pid], s.get("ranking", {}).get(pid))
         else:
+            names = list((s.get("constraints", {}).get("specs") or {}))
             for i, pid in enumerate(s["shown"], 1):
-                lines += card(i, pid, catalog, evidence[pid], s.get("ranking", {}).get(pid))
+                lines += card(i, pid, catalog, evidence[pid], s.get("ranking", {}).get(pid), names)
+            lines += _spec_unknown_note(evidence)
     elif route == "compare":
         cmp = s["comparison"]
         lines.append("对比如下：")
@@ -133,6 +150,7 @@ def render_reply(s: dict[str, Any], catalog: Catalog) -> str:
         lines.append(SERVICE_DOWN_REPLY)
     else:
         lines.append("在你的条件下没有找到可以放心推荐的商品。")
+        lines += _spec_unknown_note(evidence, others=False)
         nearest = s.get("nearest")
         if nearest and nearest in evidence:
             lines.append(f"最接近的是「{catalog[nearest].title}」，{evidence[nearest]['verified_price']} 元。要不要放宽一下预算？")

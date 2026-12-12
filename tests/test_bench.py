@@ -5,7 +5,7 @@ from pathlib import Path
 from shopping_agent.bench.agent import BenchAgent, verify
 from shopping_agent.bench.metrics import jaccard_sim, rule_score, score_case
 from shopping_agent.bench.sandbox import OfflineSandbox, clean_params
-from shopping_agent.bench.task import ItemSpec, TaskSpec, Term, parse_voucher, rule_parse_task
+from shopping_agent.bench.task import ItemSpec, Term, parse_voucher, rule_parse_task
 from shopping_agent.bench.voucher import price_after_voucher, within_budget
 from shopping_agent.trace import replay
 

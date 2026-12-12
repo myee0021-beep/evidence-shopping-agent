@@ -27,6 +27,11 @@ class Settings:
     # 有没做完的待办、模型连续几步没更新时，往工具结果里塞一条提醒。learn-claude-code 用 3 步；
     # 购物的一项待办是一个品类的完整商品发现（约 5 步），3 步会在一项没做完时就催，所以用 6
     todo_nag_every: int = 6
+    # 每一步给模型看哪些工具：skill = 核心工具 + 当前 skill 的工具（工具也渐进披露）；all = 全部
+    tool_exposure: str = "skill"
+    # 长期记忆什么时候写：sync = 一轮结束时同步写（评测、单测用，结果确定）；
+    # deferred = 回复先返回，长期记忆进队列，回复后再写（HTTP 服务用，不拖慢回复）。用户明确说“记住……”的始终实时写
+    memory_write: str = "sync"
     memory_dir: str | None = None  # 用户层、会话层记忆文件的落盘目录；不设只存内存
 
     @property
@@ -56,6 +61,8 @@ def load_settings() -> Settings:
         redis_url=os.getenv("REDIS_URL") or None,
         session_dir=os.getenv("SESSION_DIR") or None,
         agent_model=os.getenv("AGENT_MODEL", "rules"),
+        tool_exposure=os.getenv("TOOL_EXPOSURE", "skill"),
+        memory_write=os.getenv("MEMORY_WRITE", "sync"),
         memory_dir=os.getenv("MEMORY_DIR") or None,
         llm_api_key=os.getenv("LLM_API_KEY") or None,
         llm_base_url=os.getenv("LLM_BASE_URL") or None,

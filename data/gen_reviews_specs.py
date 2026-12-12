@@ -47,6 +47,7 @@ ASPECTS = {
     },
 }
 FEATURE_ASPECT = {"降噪": "降噪", "长续航": "续航", "轻量": "轻量", "缓震": "缓震", "热插拔": "手感"}
+MISSING_SPEC = {"S08": "重量", "E14": "续航"}  # 详情页缺这项数据
 PAIN = {"E08": "连接", "E14": "音质", "P01": "发热", "P10": "拍照", "S04": "轻量", "S07": "尺码", "K02": "噪音", "K06": "做工"}
 OPENERS = ["", "用了两周，", "买来送人的，", "第二次买了，", "对比了好几款，"]
 
@@ -106,6 +107,7 @@ def main() -> None:
     for p in items:
         rng = random.Random(p["id"])
         p["specs"] = specs(p, rng)
+        p["specs"].pop(MISSING_SPEC.get(p["id"], ""), None)
         p["reviews"] = reviews(p, rng)
     PATH.write_text(json.dumps(items, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"写入 {len(items)} 个商品的规格和评论")

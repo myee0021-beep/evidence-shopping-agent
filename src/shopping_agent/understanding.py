@@ -73,6 +73,43 @@ MAX_RES = (
 MIN_RE = re.compile(r"(\d+)\s*(?:元|块)?\s*以上")
 REF_RE = re.compile(r"第\s*([一二两三四五1-5])\s*(?:个|款|台|双|把)?")
 
+# 数值规格：“250克以内”“重量不超过 0.3kg”“续航30小时以上”“宽度不超过70厘米”
+_SPEC_UNIT = r"(kg|千克|公斤|克|g|毫米|mm|厘米|cm|小时|h|分钟|min|mah|英寸)"
+SPEC_RES = (
+    (re.compile(r"(?:不超过|不大于|小于|低于|最多)\s*(\d+(?:\.\d+)?)\s*" + _SPEC_UNIT, re.I), "max"),
+    (re.compile(r"(?:至少|不少于|不低于|大于|超过)\s*(\d+(?:\.\d+)?)\s*" + _SPEC_UNIT, re.I), "min"),
+    (re.compile(r"(\d+(?:\.\d+)?)\s*" + _SPEC_UNIT + r"\s*(?:以内|以下|之内|内)", re.I), "max"),
+    (re.compile(r"(\d+(?:\.\d+)?)\s*" + _SPEC_UNIT + r"\s*(?:以上)", re.I), "min"),
+)
+SPEC_NAMES = ("单耳重量", "重量", "续航", "电池", "屏幕", "长度", "宽度", "深度", "高度", "落差")
+# 没说规格名时，按单位和品类推断是哪一项
+SPEC_BY_UNIT = {("蓝牙耳机", "g"): "单耳重量", ("蓝牙耳机", "小时"): "续航", ("手机", "小时"): "续航", ("手机", "mAh"): "电池",
+                ("手机", "英寸"): "屏幕", ("机械键盘", "cm"): "长度", ("跑鞋", "cm"): "落差"}
+_DEFAULT_BY_UNIT = {"g": "重量"}
+
+
+def parse_specs(text: str, category: str | None) -> tuple[dict[str, dict], str]:
+    """返回 (规格约束, 去掉这些片段后的文本)。去掉是为了不让“250克以内”再被预算正则当成 250 元。"""
+    from .profiling import normalize_spec
+
+    out: dict[str, dict] = {}
+    rest = text
+    for rx, bound in SPEC_RES:
+        for m in list(rx.finditer(rest)):
+            n = normalize_spec(f"{m.group(1)}{m.group(2)}")
+            if n["value"] is None:
+                continue
+            before = rest[max(0, m.start() - 8): m.start()]
+            name = next((x for x in SPEC_NAMES if x in before), None) or SPEC_BY_UNIT.get((category, n["unit"])) \
+                or _DEFAULT_BY_UNIT.get(n["unit"])
+            if name == "重量" and category == "蓝牙耳机":
+                name = "单耳重量"
+            if name is None:
+                continue
+            out.setdefault(name, {"unit": n["unit"]})[bound] = n["value"]
+            rest = rest.replace(m.group(0), " ", 1)
+    return out, rest
+
 
 class TurnParse(BaseModel):
     """单轮解析结果（只描述这一句话，跨轮合并在 merge_constraints 里做）。"""
@@ -86,6 +123,7 @@ class TurnParse(BaseModel):
     features: list[str] = []
     refs: list[int] = []  # 1-based，指向上一次展示的商品
     cheaper: bool = False
+    specs: dict[str, dict] = {}  # 数值规格硬约束：{"重量": {"max": 250.0, "unit": "g"}}，单位已归一化
 
 
 def _find_brands(text: str) -> list[str]:
@@ -101,6 +139,8 @@ def rule_parse(text: str) -> TurnParse:
         if any(k in low for k in kws):
             p.category = cat
             break
+
+    p.specs, text = parse_specs(text, p.category)  # 先抽规格，剩下的文本再抽预算
 
     if m := RANGE_RE.search(text):
         p.budget_min, p.budget_max = sorted((int(m.group(1)), int(m.group(2))))

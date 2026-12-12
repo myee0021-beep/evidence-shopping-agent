@@ -101,7 +101,11 @@ BETWEEN_RES = (
     re.compile(rf"from\s*(?:php\s*|₱)?{NUM}{CUR}\s*to\s*(?:php\s*|₱)?{NUM}", re.I),
 )
 MIN_RE = re.compile(rf"(?:above|over|more than|greater than|at least|exceeding|higher than)\s*(?:php\s*|₱)?{NUM}", re.I)
-MAX_RE = re.compile(rf"(?:below|under|less than|up to|at most|no more than|cheaper than|lower than)\s*(?:php\s*|₱)?{NUM}{CUR}(?!\s*(?:kg|g|ml|l|cm|mm|m|months?|years?|pcs))", re.I)
+MAX_RE = re.compile(
+    rf"(?:below|under|less than|up to|at most|no more than|cheaper than|lower than)\s*(?:php\s*|₱)?{NUM}{CUR}"
+    r"(?!\s*(?:kg|g|ml|l|cm|mm|m|months?|years?|pcs))",
+    re.I,
+)
 SERVICE_WORDS = {
     "official": ("lazmall", "official store", "authenticity"),
     "freeShipping": ("free shipping", "free delivery", "complimentary shipping", "ships for free"),

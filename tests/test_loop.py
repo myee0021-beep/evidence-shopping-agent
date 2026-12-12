@@ -169,7 +169,7 @@ def test_openai_model_wiring_with_fake_client():
     replies = [
         reply(calls=[("update_shopping_state", json.dumps({"ops": [{"op": "set", "field": "category", "value": "手机"}]})),
                      ("load_skill", "{not json")]),
-        reply(calls=[("load_skill", json.dumps({"name": "clarify_need"}))]),
+        reply(calls=[("load_skill", json.dumps({"name": "product_discovery"}))]),
         reply(content="预算大概多少？"),
     ]
 
@@ -183,7 +183,8 @@ def test_openai_model_wiring_with_fake_client():
     out = agent.invoke({"user_id": "u", "query": "想换个手机"}, {"configurable": {"thread_id": "t"}})
     assert out["response"] == "预算大概多少？" and out["constraints"]["category"] == "手机"
     assert sent[0]["messages"][0]["role"] == "system" and "load_skill" in sent[0]["messages"][0]["content"]
-    assert {t["function"]["name"] for t in sent[0]["tools"]} >= {"search_products", "show_products"}
+    # 还没加载 skill：只看得到核心工具（工具也渐进披露）
+    assert {t["function"]["name"] for t in sent[0]["tools"]} == {"update_shopping_state", "load_skill", "todo_write"}
     bad = next(m for m in sent[1]["messages"] if m["role"] == "tool" and m["tool_call_id"] == "x1")
     assert bad["content"].startswith("[invalid_args]") and "name" not in bad  # 坏 JSON 作为错误结果回给模型
 
@@ -337,3 +338,21 @@ def test_bare_tools_prompt_does_not_mention_load_skill():
 
     agent = build_agent(CATALOG, SETTINGS, KVStore(), None, ablate=frozenset({"skills"}))
     assert "load_skill" not in agent.system_prompt and "load_skill" in system_prompt(True)
+
+
+def test_model_only_sees_tools_of_the_loaded_skill():
+    """工具也渐进披露：没加载 skill 时只有 3 个核心工具；加载 product_profiling 后多出它的 3 个工具。"""
+    seen = []
+
+    class Recorder(ScriptedModel):
+        async def complete(self, req):
+            seen.append(sorted(t["function"]["name"] for t in req.tools))
+            return await super().complete(req)
+
+    model = Recorder([[("load_skill", {"name": "product_profiling"})], "好的"])
+    agent = build_agent(CATALOG, SETTINGS, KVStore(), None, model=model)
+    agent.invoke({"user_id": "u", "query": "看看耳机"}, {"configurable": {"thread_id": "t"}})
+    assert seen[0] == ["load_skill", "todo_write", "update_shopping_state"]
+    assert seen[1] == ["get_price", "get_product_detail", "get_stock", "load_skill", "todo_write", "update_shopping_state"]
+    every = build_agent(CATALOG, replace(SETTINGS, tool_exposure="all"), KVStore(), None)
+    assert len(every.visible_tools({"skill": None})) == 13

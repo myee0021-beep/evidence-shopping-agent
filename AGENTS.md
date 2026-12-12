@@ -14,9 +14,12 @@ Python ≥ 3.10。CI 在 3.10 和 3.12 上跑。
 ## 改完必须跑
 
 ```bash
+ruff check src eval tests examples   # 未使用的导入 / 变量、未定义的名字
 pytest -q                      # 单测 + 端到端 + API
 python eval/regression.py      # 回归门禁：任何一层指标比 eval/baselines/ 差就退出码 1
 ```
+
+分支、rebase、PR 和 AI 生成代码的自查清单见 `CONTRIBUTING.md` 和 `.github/pull_request_template.md`。
 
 只有确认指标变化符合预期时才 `python eval/regression.py --update-baseline`，并在提交说明里写清哪些指标变了、为什么。
 
@@ -45,7 +48,7 @@ python eval/regression.py      # 回归门禁：任何一层指标比 eval/basel
 
 - 文档和注释用中文；新功能要在 `docs/` 里写清设计和取舍，数字要能用仓库里的命令复现；
 - 价格只认证据层的详情价，回复里出现的价格必须通过 `fact_check`；
-- 硬约束（品类、预算、排除品牌）不能自动放宽；
+- 硬约束（品类、预算、排除品牌、规格范围）不能自动放宽；规格缺数据算“无法确认”，不算符合；
 - tool 失败不抛异常，返回 `{ok, error, error_kind}`，由 `recovery.decide` 处理；
 - 改了 bug 要先写一个能复现它的测试，复盘写进 `docs/bad_cases.md`；
 - 商品数据是模拟的，不要加任何真实平台的链接或数据。

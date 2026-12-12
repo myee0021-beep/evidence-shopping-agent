@@ -74,6 +74,10 @@ def hard_violations(p: Product, ev: dict[str, Any], c: dict[str, Any]) -> list[s
         v.append("brand_not_included")
     if not ev["in_stock"]:
         v.append("out_of_stock")
+    if c.get("specs"):  # 尺寸、重量、续航这类数值硬约束：按归一化后的规格比较，缺数据算“无法确认”
+        from .profiling import spec_violations
+
+        v += spec_violations(p.specs, c["specs"])
     return v
 
 

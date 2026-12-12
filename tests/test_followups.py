@@ -172,3 +172,36 @@ def test_business_error_not_retried():
     assert not r["ok"] and r["attempts"] == 1
     bad = call_tool("compare_products", {"product_ids": ["E01"]}, ToolContext(CATALOG, SETTINGS))
     assert not bad["ok"] and bad["attempts"] == 0  # 参数校验失败，没有调下游
+
+
+# ---------- 记忆的写入时机：实时 vs 回复后 ----------
+
+
+def test_deferred_memory_is_written_after_the_reply_and_explicit_remember_is_immediate():
+    from shopping_agent.memory import load_profile
+
+    a = agent(settings=replace(SETTINGS, memory_write="deferred"))
+    ask(a, "耳机不要小米，500以内", thread="s1")
+    assert not load_profile(a.store, "u").get("brand_dislikes")  # 回复时还没写
+    assert len(a.pending_memory) == 1
+    assert a.flush_memory() == 1 and load_profile(a.store, "u")["brand_dislikes"] == {"蓝牙耳机": ["小米"]}
+    ask(a, "记住，手机不要苹果", thread="s2")  # 明确要求记住：不进队列，马上写
+    assert not a.pending_memory and load_profile(a.store, "u")["brand_dislikes"]["手机"] == ["苹果"]
+
+
+def test_service_flushes_memory_after_responding():
+    import asyncio
+
+    from shopping_agent.service import ChatRequest, ShoppingAgent
+    from shopping_agent.memory import load_profile
+
+    svc = ShoppingAgent(replace(SETTINGS, memory_write="deferred"))
+
+    async def run():
+        await svc.achat(ChatRequest(user_id="u", query="耳机不要小米，500以内"))
+        queued = len(svc.agent.pending_memory)
+        await asyncio.sleep(0)  # 让排在后面的写记忆回调跑一下
+        return queued
+
+    assert asyncio.run(run()) == 1 and not svc.agent.pending_memory
+    assert load_profile(svc.agent.store, "u")["brand_dislikes"] == {"蓝牙耳机": ["小米"]}

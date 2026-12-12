@@ -23,6 +23,7 @@
 | brands_exclude | 集合 | add 取并集（说过不要的，后面一直不要） |
 | brands_include | 列表 | set 覆盖 |
 | features | 集合 | add 取并集 |
+| specs | 字典（规格名 -> 范围） | set 按规格名覆盖（只改说到的那一项）；unset 传规格名列表删掉 |
 
 冲突处理（以新为准，并把冲突写进 trace、告诉用户）：
 - 同一个品牌既在 include 又在 exclude：这一轮说的赢。“只看索尼” -> 从 exclude 移除；
@@ -44,7 +45,8 @@ Source = Literal["user", "profile", "relative"]
 SCALARS = ("category", "budget_min", "budget_max")
 SET_FIELDS = ("brands_exclude", "features")  # 集合语义，排序存储
 LIST_FIELDS = ("brands_include",)
-FIELDS = SCALARS + SET_FIELDS + LIST_FIELDS
+DICT_FIELDS = ("specs",)  # 数值规格硬约束：{"重量": {"max": 250, "unit": "g"}}
+FIELDS = SCALARS + SET_FIELDS + LIST_FIELDS + DICT_FIELDS
 
 
 class DeltaOp(BaseModel):
@@ -92,6 +94,8 @@ def delta_from_parse(prev: dict[str, Any], p: TurnParse) -> StateDelta:
         ops.append(DeltaOp(op="set", field="brands_include", value=list(p.brands_include)))
     if p.features:
         ops.append(DeltaOp(op="add", field="features", value=sorted(p.features)))
+    if p.specs:
+        ops.append(DeltaOp(op="set", field="specs", value=p.specs))
     return StateDelta(source="user", ops=ops)
 
 
@@ -106,6 +110,19 @@ def apply_delta(prev: dict[str, Any], delta: StateDelta) -> MergeResult:
             continue
         if o.field not in FIELDS:
             raise ValueError(f"unknown field: {o.field}")
+        if o.field in DICT_FIELDS:
+            cur = dict(c.get(o.field) or {})
+            if o.op == "set":
+                cur.update({k: dict(v) for k, v in (o.value or {}).items()})
+            elif o.op in ("unset", "remove"):
+                names = o.value if isinstance(o.value, list) else ([o.value] if o.value else list(cur))
+                for k in names:
+                    cur.pop(k, None)
+            if cur:
+                c[o.field] = cur
+            else:
+                c.pop(o.field, None)
+            continue
         if o.op == "set":
             c[o.field] = list(o.value) if isinstance(o.value, list) else o.value
         elif o.op == "unset":

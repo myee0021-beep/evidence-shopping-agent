@@ -48,3 +48,34 @@ def test_ranking_needs_filtering_and_uses_review_insight():
     assert set(rank["args"]["product_ids"]) == set(out["shown"])  # 只排通过过滤的
     assert set(out["review_insight"]) == set(out["shown"])  # 只给通过过滤的拉了评论
     assert "理由：" in out["response"] and "评论常夸" in out["response"]
+
+
+# ---------- 数值规格硬约束（尺寸、重量、续航） ----------
+
+
+def test_spec_constraints_are_parsed_before_budget():
+    from shopping_agent.understanding import rule_parse
+
+    p = rule_parse("800以内的跑鞋，重量250克以内")
+    assert p.budget_max == 800 and p.specs == {"重量": {"unit": "g", "max": 250.0}}
+    p = rule_parse("跑鞋 0.25kg以内")
+    assert p.budget_max is None and p.specs["重量"]["max"] == 250.0  # “250 以内”不能被当成预算
+    assert rule_parse("耳机，续航30小时以上").specs == {"续航": {"unit": "小时", "min": 30.0}}
+
+
+def test_spec_delta_merges_by_name_and_resets_on_category_switch():
+    from shopping_agent.state_delta import DeltaOp, StateDelta, apply_delta
+
+    c = apply_delta({"category": "跑鞋"}, StateDelta(ops=[DeltaOp(op="set", field="specs", value={"重量": {"max": 250, "unit": "g"}})])).constraints
+    c = apply_delta(c, StateDelta(ops=[DeltaOp(op="set", field="specs", value={"落差": {"max": 0.8, "unit": "cm"}})])).constraints
+    assert set(c["specs"]) == {"重量", "落差"}  # 只改说到的那一项
+    c = apply_delta(c, StateDelta(ops=[DeltaOp(op="unset", field="specs", value=["重量"])])).constraints
+    assert set(c["specs"]) == {"落差"}
+
+
+def test_missing_spec_is_unknown_not_a_match():
+    a = build_agent(CATALOG, SETTINGS, KVStore(), None)
+    out = a.invoke({"user_id": "u", "query": "800以内的跑鞋，重量250克以内"}, {"configurable": {"thread_id": "t"}})
+    assert "S08" not in out["shown"]  # 模拟数据里 S08 的详情页没有重量
+    assert "spec_unknown:重量" in out["evidence"]["S08"]["violations"]
+    assert "缺少重量数据，没法确认" in out["response"] and "规格：重量" in out["response"]

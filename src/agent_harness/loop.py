@@ -86,6 +86,20 @@ class Agent:
         self.error_reply = error_reply
         # 没有 skill 库（“裸工具”）时不暴露 load_skill
         self.tool_schemas = [t.schema() for t in self.registry.tools.values() if skills is not None or t.name != "load_skill"]
+        self._schema_by_name = {sc["function"]["name"]: sc for sc in self.tool_schemas}
+
+    def visible_tools(self, s: dict[str, Any]) -> list[dict[str, Any]]:
+        """这一步给模型看哪些工具的 schema。
+
+        - "all"：全部工具（工具少时最简单，模型一眼看到全貌；没加载 skill 就调，会被门控拒绝并告诉它原因）；
+        - "skill"：只给核心工具 + 当前 skill 声明的工具。工具多了（几十上百个）以后，schema 本身就是大头 token，
+          而且选项越多越容易选错；skill 列表负责“有哪些能力”，加载了才看到具体工具（工具也渐进披露）。
+        """
+        mode = getattr(self.settings, "tool_exposure", "all")
+        allowed = self.allowed(s)
+        if mode != "skill" or allowed is None:
+            return self.tool_schemas
+        return [sc for name, sc in self._schema_by_name.items() if name in allowed]
 
     # ---------- 对外接口 ----------
 
@@ -202,7 +216,7 @@ class Agent:
                 await tracing.emit("turn_start", step=step)
                 t0 = time.perf_counter()
                 msg = await self.model.complete(
-                    ModelRequest(system=self.build_system(s), messages=s["messages"], tools=self.tool_schemas, session=s, step=step)
+                    ModelRequest(system=self.build_system(s), messages=s["messages"], tools=self.visible_tools(s), session=s, step=step)
                 )
                 s["messages"].append(msg.to_message())
                 events.append({

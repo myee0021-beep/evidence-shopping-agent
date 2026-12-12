@@ -10,10 +10,8 @@ from shopping_agent.config import load_settings
 from shopping_agent.loop import build_agent
 from shopping_agent.recovery import Action, Situation, decide, should_retry, ToolErrorKind
 from shopping_agent.skills import SKILLS, TaskInput, allowed_tools, check_registry, select_task
-from shopping_agent.state_delta import DeltaOp, StateDelta, apply_delta, delta_from_parse
 from shopping_agent.tools import TOOLS
 from shopping_agent.trace import replay
-from shopping_agent.understanding import TurnParse
 
 SETTINGS = replace(load_settings(), tool_backoff_ms=0)
 CATALOG = load_catalog(SETTINGS.catalog_path)
@@ -100,7 +98,8 @@ def test_retry_rules():
         (Situation(task="discover", usable=2, candidates=5), Action.PROCEED, "has_usable_candidates"),
         (Situation(task="discover", usable=0, candidates=3, next_relaxation="features"), Action.REPLAN, "no_usable_candidate"),
         (Situation(task="discover", usable=0, candidates=0, next_relaxation="features", replan_count=2), Action.FALLBACK, "no_match_under_hard_constraints"),
-        (Situation(task="discover", usable=0, candidates=0, tool_failures=("unavailable",), next_relaxation="features"), Action.FALLBACK, "service_unavailable"),
+        (Situation(task="discover", usable=0, candidates=0, tool_failures=("unavailable",), next_relaxation="features"),
+         Action.FALLBACK, "service_unavailable"),
         (Situation(task="refine", usable=0, candidates=0, tool_failures=("timeout",)), Action.FALLBACK, "service_unavailable"),
         (Situation(task="compare", usable=0, candidates=0), Action.PROCEED, "evidence_complete"),
         (Situation(task="detail", usable=0, candidates=0, focus_missing=True, tool_failures=("not_found",)), Action.FALLBACK, "product_not_found"),

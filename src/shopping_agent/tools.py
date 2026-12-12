@@ -97,6 +97,9 @@ class SearchArgs(BaseModel):
     brands_include: list[str] = Field(default_factory=list, description="只看这些品牌")
     brands_exclude: list[str] = Field(default_factory=list, description="不看这些品牌")
     features: list[str] = Field(default_factory=list, description="必须具备的属性，如“降噪”")
+    specs: dict[str, dict[str, Any]] = Field(
+        default_factory=dict, description="数值规格硬约束，单位用 g / cm / 小时，如 {\"重量\": {\"max\": 250, \"unit\": \"g\"}}"
+    )
     limit: int = Field(5, ge=1, le=20, description="返回的候选数")
 
 
@@ -353,14 +356,15 @@ def _session() -> dict[str, Any]:
     return require_session()
 
 
-CATEGORY_SCOPED = ("budget_min", "budget_max", "brands_include", "brands_exclude", "features")
+CATEGORY_SCOPED = ("budget_min", "budget_max", "brands_include", "brands_exclude", "features", "specs")
 
 
 class UpdateStateArgs(BaseModel):
     ops: list[dict[str, Any]] = Field(
         default_factory=list,
         description="约束变化，每项 {op: set|unset|add|remove|reset, field, value}；"
-        "field 取 category / budget_min / budget_max / brands_include / brands_exclude / features。"
+        "field 取 category / budget_min / budget_max / brands_include / brands_exclude / features / specs。"
+        "specs 是尺寸、重量、续航这类数值硬约束，value 形如 {\"重量\": {\"max\": 250, \"unit\": \"g\"}}（单位用 g / cm / 小时），按规格名合并。"
         "“还是看看索尼的 / 就要索尼”：brands_exclude remove 索尼，同时 brands_include add 索尼；"
         "换品类时只 set category，上一品类的预算、品牌、属性会自动清掉",
     )
@@ -401,7 +405,10 @@ def update_shopping_state(a: UpdateStateArgs, ctx: ToolContext) -> dict[str, Any
         touched = {o.field for o in delta.ops}
         dropped = [k for k in CATEGORY_SCOPED if k in constraints and k not in touched and constraints[k] not in (None, [])]
         for k in dropped:
-            constraints = {**constraints, k: [] if isinstance(constraints[k], list) else None}
+            if isinstance(constraints[k], dict):
+                constraints = {kk: vv for kk, vv in constraints.items() if kk != k}
+            else:
+                constraints = {**constraints, k: [] if isinstance(constraints[k], list) else None}
         if dropped:
             notes.append(f"换成{constraints['category']}，上一个品类的 {'、'.join(dropped)} 不再沿用")
     s.setdefault("deltas", []).append({"source": a.source, "ops": [o.short() for o in delta.ops]})
@@ -505,7 +512,7 @@ def show_products(a: ShowArgs, ctx: ToolContext) -> dict[str, Any]:
     from .render import card
 
     cards = [line for i, pid in enumerate(shown, offset + 1)
-             for line in card(i, pid, ctx.catalog, s["evidence"][pid], s.get("ranking", {}).get(pid))]
+             for line in card(i, pid, ctx.catalog, s["evidence"][pid], s.get("ranking", {}).get(pid), list(effective.get("specs") or {}))]
     return {"shown": shown, "rejected": rejected, "cards": cards, "route": route, "confidence": conf}
 
 

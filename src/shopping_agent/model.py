@@ -192,7 +192,8 @@ class RulePolicy:
         merged = apply_delta(prev, delta).constraints
         if prev.get("category") and merged.get("category") != prev.get("category"):  # 和工具里的换品类规则一致
             touched = {o.field for o in delta.ops}
-            merged = {k: ([] if isinstance(v, list) else None) if k in CATEGORY_SCOPED and k not in touched else v for k, v in merged.items()}
+            merged = {k: ([] if isinstance(v, list) else None) if k in CATEGORY_SCOPED and k not in touched else v
+                      for k, v in merged.items() if not (k == "specs" and k not in touched)}
         p["stage"] = "profile"
         return ([("update_shopping_state", {"ops": [o.model_dump() for o in delta.ops], "source": "user"})]
                 + self._load(s, "product_discovery") + [("search_products", {**merged, "limit": self.settings.top_k})])

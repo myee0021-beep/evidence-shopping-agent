@@ -34,6 +34,7 @@ from shopping_agent.cli import make_parser  # noqa: E402
 from shopping_agent.config import load_settings  # noqa: E402
 from shopping_agent.context import count_tokens  # noqa: E402
 from shopping_agent.loop import build_agent, pinned_state  # noqa: E402
+from shopping_agent.profiling import spec_violations  # noqa: E402
 from shopping_agent.trace import attribute, turn_events  # noqa: E402
 
 
@@ -76,6 +77,7 @@ def hard_ok(pid: str, out: dict, catalog) -> bool:
         and p.brand not in c.get("brands_exclude", [])
         and (not c.get("brands_include") or p.brand in c["brands_include"])
         and p.stock > 0
+        and not spec_violations(p.specs, c.get("specs") or {})
     )
 
 
@@ -180,7 +182,7 @@ def run(args) -> dict:
                     if any(catalog[p].brand == b for p in shown):
                         fails.append(f"推荐里出现了排除品牌 {b}")
                 if "shown_brands_only" in exp and any(catalog[p].brand not in exp["shown_brands_only"] for p in shown):
-                    fails.append(f"推荐里出现了限定之外的品牌")
+                    fails.append("推荐里出现了限定之外的品牌")
                 if "shown_categories" in exp and sorted({catalog[p].category for p in shown}) != sorted(exp["shown_categories"]):
                     fails.append(f"推荐的品类 {sorted({catalog[p].category for p in shown})} 期望 {exp['shown_categories']}")
                 if "todos_completed" in exp:

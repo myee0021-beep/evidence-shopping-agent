@@ -141,6 +141,9 @@ class ShoppingAgent:
                     self.sessions.append(thread_id, turn_entry(out, request_id, req.query))
                     resp = self._to_response(out, thread_id, request_id, debug)
                     self._remember(key, resp)
+                    if self.agent.pending_memory:
+                        # 长期记忆在回复之后写：排到事件循环里，当前请求先返回（生产上换成消息队列 + 后台 worker）
+                        asyncio.get_running_loop().call_soon(self.agent.flush_memory)
             await tracing.emit("agent_end", response=resp.model_dump(exclude_none=True))
             return resp
 
@@ -183,7 +186,9 @@ class ShoppingAgent:
         thread_id = self._bind(req.user_id, req.thread_id)
         out = self.agent.invoke({"user_id": req.user_id, "query": req.query}, self._config(thread_id, request_id))
         self.sessions.append(thread_id, turn_entry(out, request_id, req.query))
-        return self._to_response(out, thread_id, request_id, debug)
+        resp = self._to_response(out, thread_id, request_id, debug)
+        self.agent.flush_memory()  # 同步入口（CLI、脚本）：回复算完再写
+        return resp
 
     # ---------- 会话树 ----------
 

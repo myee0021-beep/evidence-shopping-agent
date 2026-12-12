@@ -33,7 +33,7 @@ allowed-tools: get_product_detail, get_price, get_stock
 | 信息获取与理解 | `product_discovery` 商品发现 | 需求落成约束，召回候选；没有可推荐的就放宽软约束重找（先属性、再指定品牌，最多两次）；放宽不了就找最接近的 | `search_products` |
 | 信息获取与理解 | `product_profiling` 商品信息聚合 | 同一步并行拉详情、实时价、库存；规格单位归一化（重量 g、长度 cm、时长 小时） | `get_product_detail` `get_price` `get_stock` |
 | 信息获取与理解 | `review_insight` 评价分析 | 评论按方面统计好评 / 差评，得出优点（≥2 次提及、好评率 ≥70%）、高频痛点（≥2 次、≤40%）和原文出处 | `get_reviews` |
-| 分析与决策 | `product_filtering` 商品筛选 | 按硬约束（品类、预算、排除品牌、有货）做确定性过滤，给证据置信度 | `verify_evidence` `filter_by_attributes` |
+| 分析与决策 | `product_filtering` 商品筛选 | 按硬约束（品类、预算、排除品牌、有货、尺寸 / 重量 / 续航等规格范围）做确定性过滤，给证据置信度；规格缺数据标“无法确认” | `verify_evidence` `filter_by_attributes` |
 | 分析与决策 | `product_comparison` 商品对比 | 多个商品按同一组维度对齐（实时价、评分、归一化规格、优点、痛点），每个维度给出谁更好 | `compare_products` |
 | 分析与决策 | `product_recommendation` 商品推荐 | 在通过过滤的商品里排序（评分、用户在意方面的好评率、痛点、性价比、软偏好），给带数据的理由，展示前 3 个 | `rank_products` `show_products` |
 
