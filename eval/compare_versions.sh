@@ -9,6 +9,7 @@
 # 第二版 = 当前分支：按能力分两层的 6 个 skill，工具随 skill 渐进披露，加了评论、实时价格 / 库存、排序、规格约束。
 # 两版都跑第一版的用例集（基础 21 个对话 + 口语难例 8 个），保证可比；第二版新增的规格用例不算在里面。
 # 第一版的代码用 git worktree 取到 ../esa-v1，不影响当前目录。
+# 注意：中文紧跟在变量后面时一律写成 ${VAR}。macOS 自带的 bash 3.2 会把中文字节当成变量名的一部分
 set -euo pipefail
 K="${1:-1}"
 MODEL="${2:-llm}"
@@ -26,11 +27,11 @@ if [ ! -d "$V1_DIR" ]; then
   git -C "$ROOT" worktree add --detach "$V1_DIR" "$V1_COMMIT"
 fi
 
-echo "== 第一版（$V1_COMMIT）：裸工具 vs 第一版 skill"
+echo "== 第一版（${V1_COMMIT}）：裸工具 vs 第一版 skill"
 (cd "$V1_DIR" && python eval/skill_iterate.py --model "$MODEL" --k "$K" --cases cases.jsonl cases_hard.jsonl --out "$OUT/v1_$MODEL.md" > /dev/null)
 echo "== 第二版（当前）：裸工具 vs 第二版 skill"
 (cd "$ROOT" && python eval/skill_iterate.py --model "$MODEL" --k "$K" --cases cases_v1.jsonl cases_hard.jsonl --out "$OUT/v2_$MODEL.md" > /dev/null)
 
 python "$ROOT/eval/merge_compare.py" "$OUT/v1_$MODEL.md" "$OUT/v2_$MODEL.md" | tee "$OUT/summary_$MODEL.md"
 echo
-echo "完整结果（含抽样失败）：$OUT/v1_$MODEL.md、$OUT/v2_$MODEL.md；汇总：$OUT/summary_$MODEL.md"
+echo "完整结果（含抽样失败）：${OUT}/v1_${MODEL}.md、${OUT}/v2_${MODEL}.md；汇总：${OUT}/summary_${MODEL}.md"
