@@ -13,7 +13,7 @@
 | --- | --- | --- | --- |
 | 有几个 skill | 一场说 6 个两层，阿里那场说“差不多 12 个” | **6 个，两层各 3 个** | `src/shopping_agent/skill_library/`、[skills.md](skills.md) |
 | 底层有几个 tool | 没给出数字 | **9 个商品工具 + 4 个会话工具** | [tools.md](tools.md)、`GET /v1/tools` |
-| 框架参考谁 | 一场说参考 pi agent 自研，阿里说参考 LangGraph 自研 | 第一版 workflow 用 LangGraph 编排；后来改成**参考 pi / Claude Code 的自研 ReAct 主循环**（两个都对，但要按时间顺序讲） | `git log` 里 `beb8a37` 那次替换，[architecture.md](architecture.md) |
+| 框架参考谁 | 一场说参考 pi agent 自研，阿里说参考 LangGraph 自研 | **参考 Claude Code 和 pi 自研的 ReAct 主循环**，不要再提 LangGraph；被问到 LangGraph 就讲两者的区别（Q10） | [architecture.md](architecture.md)、[pi_reference.md](pi_reference.md) |
 | 是 ReAct 还是 Plan-and-Execute 还是 workflow | 中控那场先说“基于 skill 的 workflow”，又说“Plan and Execute”，最后说“也可以理解成 ReAct” | **核心是 ReAct**；一句话里有多个需求才触发 Plan（todo_write + 每几步不更新就提醒回看）；第一版是固定 workflow | [harness.md](harness.md) 第 3、6 节 |
 | 意图识别 | 说成“固定流程”“二分类” | 大模型驱动时**没有单独的意图分类步骤**：模型第一步看 skill 列表自己决定加载哪个；规则策略用 `select_task` 模拟这一步 | `skills.select_task`、`model.RulePolicy._start` |
 | 长期记忆什么时候写 | 先说“不会每句话写”，又说“定时写入吧” | 会话状态每一步实时写；用户明确说“记住”实时写；其他长期记忆**回复返回后异步写**（不是定时任务）；预算这类偏好确认 2 次才进画像 | [long_term_memory.md](long_term_memory.md) “写入时机”一节 |
@@ -135,7 +135,7 @@
 
 **推荐回答**：
 > LangGraph 是**图**：节点和边写死执行顺序，状态按 reducer 合并，checkpointer 存每一步。好处是确定、好测；问题是每加一类任务就要改图，模型只能在节点里填空。
-> 我们第一版就是这么做的，多轮场景一多就改不动了。现在是**一个不变的 ReAct 循环**：模型每一步决定调什么，加一类任务 = 加一个 SKILL.md 和几个工具；
+> 我们第一版是固定的 workflow（lookup、compare 这类写死的流程），多轮场景一多就改不动了，问题和图编排一样。现在是参考 Claude Code 和 pi 的**一个不变的 ReAct 循环**：模型每一步决定调什么，加一类任务 = 加一个 SKILL.md 和几个工具；
 > 确定性不靠边，靠钩子和门控（白名单、补回硬约束、展示前再核验、价格事实校验）。代价是每一轮模型调用次数多了（找商品约 8 次），所以工具结果给模型的是简短文本、同一步并发、一轮结束清理工具历史。
 > 换架构时用规则策略驱动新循环，回归门禁所有指标和换之前一样，证明没改坏。
 

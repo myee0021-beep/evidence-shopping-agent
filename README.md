@@ -237,6 +237,7 @@ python eval/regression.py                                    # 回归门禁：�
 python eval/run_ablation.py                                  # 消融表（含“裸工具 vs skill”）
 python eval/skill_iterate.py --versions eval/skill_versions/v0_no_verify src/shopping_agent/skill_library   # skill 版本对比
 python eval/harvest_badcases.py eval/results/cases/failed_traces.jsonl  # 失败轮次 -> 候选用例
+bash eval/compare_versions.sh 1 [rules|llm]                  # 第一版 vs 第二版 skill，各自有 / 无 skill，同一批用例
 python eval/run_perf.py --latency-ms 30                      # 证据聚合并行化（模拟下游时延）
 python -m shopping_agent.tools                               # 重新生成 docs/tools.md 的参数表
 ```
