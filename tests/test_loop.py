@@ -194,3 +194,25 @@ def test_rule_policy_and_loop_are_deterministic(q):
     b = build_agent(CATALOG, SETTINGS, KVStore(), None).invoke({"user_id": "u", "query": q}, {"configurable": {"thread_id": "t"}})
     strip = lambda o: [(e["type"], e.get("tool"), json.dumps(e.get("args"), sort_keys=True)) for e in o["trace"]]  # noqa: E731
     assert (a["response"], strip(a)) == (b["response"], strip(b))
+
+
+def test_openai_model_does_not_ask_for_brotli():
+    """真实 SDK + 模拟服务端：客户端声明支持 br 时服务端就用 brotli 压缩。
+    环境里是旧版 brotli 时解压会报 TypeError（实际遇到过），所以 OpenAIModel 不声明 br。"""
+    httpx2 = pytest.importorskip("httpx2")
+    pytest.importorskip("openai")
+    seen = {}
+
+    def handler(request):
+        seen["accept-encoding"] = request.headers.get("accept-encoding", "")
+        body = {"id": "x", "object": "chat.completion", "created": 0, "model": "m",
+                "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "好的"}}]}
+        return httpx2.Response(200, json=body)
+
+    m = OpenAIModel(api_key="sk-test", base_url="https://example.invalid/v1", model="m",
+                    http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)))
+    agent = build_agent(CATALOG, SETTINGS, KVStore(), None, model=m)
+    out = agent.invoke({"user_id": "u", "query": "你好"}, {"configurable": {"thread_id": "t"}})
+    assert out["response"] == "好的"
+    assert "br" not in seen["accept-encoding"].split(", ") and "gzip" in seen["accept-encoding"]
+

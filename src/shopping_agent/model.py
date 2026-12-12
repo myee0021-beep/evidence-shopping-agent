@@ -246,11 +246,24 @@ class RulePolicy:
 class OpenAIModel:
     """OpenAI 兼容接口的大模型（Qwen、DeepSeek 等），原生 function calling。"""
 
-    def __init__(self, api_key: str | None = None, base_url: str | None = None, model: str = "qwen-plus", client: Any = None):
+    # 不让服务端用 brotli 压缩响应：openai 3.x 底层的 httpx2 按新版 brotli 的接口解压
+    # （process(..., output_buffer_limit=...)），环境里装的是旧版 brotli（比如 conda base 自带的 1.1.0）时，
+    # 每次调用都会报 TypeError: process() takes no keyword arguments。gzip 足够，响应体也不大。
+    DEFAULT_HEADERS = {"Accept-Encoding": "gzip, deflate"}
+
+    def __init__(
+        self,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        model: str = "qwen-plus",
+        client: Any = None,
+        http_client: Any = None,
+    ):
         if client is None:
             from openai import AsyncOpenAI  # 可选依赖
 
-            client = AsyncOpenAI(api_key=api_key, base_url=base_url)
+            kw = {"http_client": http_client} if http_client is not None else {}
+            client = AsyncOpenAI(api_key=api_key, base_url=base_url, default_headers=self.DEFAULT_HEADERS, **kw)
         self.client, self.model = client, model
         self.name = f"openai:{model}"
 
