@@ -14,6 +14,8 @@
 | GET | /v1/threads/{thread_id}?user_id= | 当前结构化状态：约束、上次展示的商品快照、上下文压缩情况 |
 | GET | /v1/tools | 5 个 tool 的 function calling schema |
 | GET | /v1/skills | 6 个 skill 的使用条件和工具依赖 |
+| POST | /v1/assistant/chat | 个人助理入口：按消息分流到购物 / 截止日期 Agent |
+| GET | /v1/assistant/proactive?user_id= | 主动提醒（定时任务调用） |
 | GET | /healthz | 健康检查 |
 
 请求头 `X-Request-ID`：链路追踪 + 幂等键。不传就由服务端生成，并在响应头里带回。
@@ -45,6 +47,12 @@ async def _sse(events: AsyncIterator[dict[str, Any]]) -> AsyncIterator[str]:
     async for e in events:
         yield f"event: {e['type']}\ndata: {json.dumps(e, ensure_ascii=False, default=str)}\n\n"
 
+
+
+class AssistantRequest(BaseModel):
+    user_id: str = Field(min_length=1, max_length=64)
+    thread_id: str = Field(min_length=1, max_length=64)
+    query: str = Field(min_length=1, max_length=500)
 
 def create_app(agent: ShoppingAgent | None = None) -> FastAPI:
     app = FastAPI(title="Evidence-grounded Shopping Agent", version="0.2.0")
@@ -105,6 +113,25 @@ def create_app(agent: ShoppingAgent | None = None) -> FastAPI:
     @app.get("/v1/skills")
     async def skills() -> list[dict[str, Any]]:
         return ShoppingAgent.skills()
+
+    # ---------- 个人助理入口：按消息分流到购物 / 截止日期（共用同一个 harness） ----------
+
+    def personal():
+        if getattr(app.state, "personal", None) is None:
+            from personal_agent import build_personal_agent
+
+            app.state.personal = build_personal_agent()
+        return app.state.personal
+
+    @app.post("/v1/assistant/chat")
+    async def assistant_chat(req: AssistantRequest, request: Request) -> dict[str, Any]:
+        r = await personal().achat(req.user_id, req.thread_id, req.query, request.state.request_id)
+        return {"domain": r["domain"], "route_reason": r["route_reason"], "response": r["response"],
+                "skill": r["state"].get("skill"), "turn": r["state"].get("turn")}
+
+    @app.get("/v1/assistant/proactive")
+    async def assistant_proactive(user_id: str = Query(..., min_length=1)) -> list[dict[str, str]]:
+        return personal().proactive(user_id)
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:
