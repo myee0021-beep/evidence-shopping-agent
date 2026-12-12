@@ -366,7 +366,9 @@ class UpdateStateArgs(BaseModel):
         "field 取 category / budget_min / budget_max / brands_include / brands_exclude / features / specs。"
         "specs 是尺寸、重量、续航这类数值硬约束，value 形如 {\"重量\": {\"max\": 250, \"unit\": \"g\"}}（单位用 g / cm / 小时），按规格名合并。"
         "“还是看看索尼的 / 就要索尼”：brands_exclude remove 索尼，同时 brands_include add 索尼；"
-        "换品类时只 set category，上一品类的预算、品牌、属性会自动清掉",
+        "换品类时只 set category，上一品类的预算、品牌、属性会自动清掉。"
+        "features 只写用户要的属性（“降噪”）；“不需要降噪”是不要求，不写进 features（已有就 remove）。"
+        "“有没有更便宜的”：budget_max set 成上一轮首推商品的实时价减 1（不是等于），source 用 relative",
     )
     source: Literal["user", "relative"] = Field(
         "user", description="user：用户这句话说的；relative：由“更便宜的”这类相对说法推出来的（不进长期记忆）"

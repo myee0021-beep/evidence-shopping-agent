@@ -19,7 +19,7 @@ class Settings:
     top_k: int = 5  # 检索阶段的候选池大小
     show_k: int = 3  # 最终展示给用户的商品数
     max_replans: int = 2
-    max_steps: int = 20  # 主循环一轮最多调几次模型
+    max_steps: int = 30  # 主循环一轮最多调几次模型（加载 skill 也占一步；两个品类的计划大约 20 步）
     max_stop_retries: int = 1  # Stop 钩子拦下回复后，最多让模型重写几次
     agent_model: str = "rules"
     # 一轮结束后清理这一轮的工具调用和结果（先归档到 L0，可用 recall_context 取回），参考 Claude Code 的工具结果清理

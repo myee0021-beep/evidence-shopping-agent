@@ -58,10 +58,12 @@ LAYERS: list[tuple[str, str, str]] = [
 
 SOP_HINT = """常见任务一般会依次用到这些 skill（参考，不是固定流程；每一步看结果再决定下一步）：
 - 找商品：product_discovery -> product_profiling -> product_filtering -> review_insight -> product_recommendation
-- 问某一个（“第二个怎么样”）：product_profiling -> product_filtering -> review_insight
+- 问某一个（“第二个怎么样”“最后一个”）：product_profiling -> product_filtering -> review_insight，不要重新检索、不要调 show_products
 - 对比：product_profiling -> product_filtering -> review_insight -> product_comparison
 - 更便宜的：先把预算上限改成上一轮首推的实时价 - 1（source: relative），再按找商品做
-- 信息不够（没有品类、指代不清）：不加载 skill，直接问用户"""
+- 知道品类就直接找商品：只说了“不要某品牌”、没说预算也一样，不要先问预算和偏好；
+  只有不知道品类、或“第二个”这类指代对不上时，才不加载 skill、直接问用户
+- 加载过的 skill 这一轮内一直可用；已经知道接下来要用哪几个，可以在同一步里连续加载，省一次模型调用"""
 
 
 @dataclass(frozen=True)

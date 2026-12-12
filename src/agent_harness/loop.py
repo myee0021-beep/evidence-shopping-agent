@@ -144,10 +144,16 @@ class Agent:
         return "\n\n".join(p for p in parts if p)
 
     def allowed(self, s: dict[str, Any]) -> frozenset[str] | None:
-        """当前可用工具。没有 skill 库（裸工具）时不限制。"""
+        """当前可用工具：核心工具 + 这一轮已经加载过的所有 skill 的工具。没有 skill 库（裸工具）时不限制。
+
+        按“这一轮加载过的”而不是“最后加载的那一个”算：找商品时过滤完没有可推荐的，要回到 Discovery 重新检索；
+        计划模式下第二个品类也要再检索。只认最后一个 skill 时，模型得为此再花一步重新加载（第一次第二版评测里，
+        多品类请求在 product_recommendation 下调 search_products 被拒，20 步用完了）。
+        """
         if self.skills is None:
             return None
-        return self.skills.allowed_tools(s.get("skill"), self.core_tools)
+        loaded = list(s.get("skills_used") or []) or ([s["skill"]] if s.get("skill") else [])
+        return self.skills.allowed_tools(loaded, self.core_tools)
 
     # ---------- 一轮 ----------
 

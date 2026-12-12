@@ -356,3 +356,16 @@ def test_model_only_sees_tools_of_the_loaded_skill():
     assert seen[1] == ["get_price", "get_product_detail", "get_stock", "load_skill", "todo_write", "update_shopping_state"]
     every = build_agent(CATALOG, replace(SETTINGS, tool_exposure="all"), KVStore(), None)
     assert len(every.visible_tools({"skill": None})) == 13
+
+
+def test_skills_loaded_earlier_in_the_turn_stay_usable():
+    """第二版第一次大模型评测：多品类请求在 product_recommendation 下回去检索第二个品类，search_products 被拒，步数用完。
+    现在白名单是这一轮加载过的所有 skill 的工具之和。"""
+    out, model, _ = run([
+        [STATE, ("load_skill", {"name": "product_discovery"})],
+        [("load_skill", {"name": "product_recommendation"})],
+        [("search_products", {"category": "机械键盘", "budget_max": 300})],
+        "好的",
+    ])
+    assert tool_results(model, 3)[-1]["content"].startswith("[forbidden]") is False
+    assert out["skills_used"] == ["product_discovery", "product_recommendation"]

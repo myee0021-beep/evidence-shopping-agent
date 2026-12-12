@@ -52,7 +52,7 @@
 | `compare_products` | `product_ids` | list[str] | 是 | 要对比的商品 ID（至少 2 个） |
 | `rank_products` | `product_ids` | list[str] | 是 | 通过了硬约束过滤（verify_evidence 可推荐）的商品 ID（至少 1 个） |
 |  | `focus` | list[str] | 否 | 用户在意的点，如“续航”“降噪”“性价比”；不传就用购物状态里的属性要求 |
-| `update_shopping_state` | `ops` | list[dict] | 否 | 约束变化，每项 {op: set|unset|add|remove|reset, field, value}；field 取 category / budget_min / budget_max / brands_include / brands_exclude / features / specs。specs 是尺寸、重量、续航这类数值硬约束，value 形如 {"重量": {"max": 250, "unit": "g"}}（单位用 g / cm / 小时），按规格名合并。“还是看看索尼的 / 就要索尼”：brands_exclude remove 索尼，同时 brands_include add 索尼；换品类时只 set category，上一品类的预算、品牌、属性会自动清掉 |
+| `update_shopping_state` | `ops` | list[dict] | 否 | 约束变化，每项 {op: set|unset|add|remove|reset, field, value}；field 取 category / budget_min / budget_max / brands_include / brands_exclude / features / specs。specs 是尺寸、重量、续航这类数值硬约束，value 形如 {"重量": {"max": 250, "unit": "g"}}（单位用 g / cm / 小时），按规格名合并。“还是看看索尼的 / 就要索尼”：brands_exclude remove 索尼，同时 brands_include add 索尼；换品类时只 set category，上一品类的预算、品牌、属性会自动清掉。features 只写用户要的属性（“降噪”）；“不需要降噪”是不要求，不写进 features（已有就 remove）。“有没有更便宜的”：budget_max set 成上一轮首推商品的实时价减 1（不是等于），source 用 relative |
 |  | `source` | str | 否 | user：用户这句话说的；relative：由“更便宜的”这类相对说法推出来的（不进长期记忆）（默认 user） |
 | `show_products` | `product_ids` | list[str] | 是 | 要推荐给用户的商品 ID，按推荐顺序（至少 1 个） |
 | `load_skill` | `name` | str | 是 | skill 名，取值见系统提示里的 skill 列表 |

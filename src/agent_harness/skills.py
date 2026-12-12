@@ -68,9 +68,10 @@ class SkillLibrary:
         """系统提示里的 skill 列表：只有名字和描述（渐进加载的第一层）。"""
         return "\n".join(f"- {s.name}：{s.description}" for s in self.skills.values())
 
-    def allowed_tools(self, skill: str | None, core: tuple[str, ...] = ()) -> frozenset[str]:
-        """当前可用的工具：核心工具 + 已加载 skill 声明的工具。"""
-        extra = self.skills[skill].tools if skill in self.skills else ()
+    def allowed_tools(self, skill: str | list[str] | tuple[str, ...] | None, core: tuple[str, ...] = ()) -> frozenset[str]:
+        """可用的工具：核心工具 + 已加载 skill 声明的工具。传一个名字或一组名字（这一轮加载过的所有 skill）。"""
+        names = [skill] if isinstance(skill, str) else list(skill or [])
+        extra = {t for n in names if n in self.skills for t in self.skills[n].tools}
         return frozenset(core) | frozenset(extra)
 
     def check(self, registry: ToolRegistry) -> None:
