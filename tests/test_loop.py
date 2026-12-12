@@ -252,6 +252,7 @@ def test_llm_client_survives_sync_invoke_across_turns(monkeypatch):
             out = agent.invoke({"user_id": "u", "query": f"第{i}句"}, {"configurable": {"thread_id": "t"}})
             turn = next(e for e in out["trace"] if e["type"] == "turn" and e["turn"] == i)
             assert turn["status"] == "ok", turn.get("error")
+            assert m._client is None  # 这一轮的客户端已在自己的事件循环里关掉，不会留到循环关闭后再被回收
     finally:
         srv.shutdown()
 
@@ -289,3 +290,49 @@ def test_placeholder_api_key_fails_fast():
     with pytest.raises(SystemExit):
         check_api_key("sk-abc def")
     assert check_api_key("sk-abc123") == "sk-abc123"
+
+
+# ---------- 第一次大模型评测回流的问题 ----------
+
+
+def test_llm_detail_by_product_id_is_routed_as_detail():
+    """大模型直接对商品 ID 拉详情、不填 focus，以前会被判成 fallback。"""
+    agent = build_agent(CATALOG, SETTINGS, KVStore(), None)
+    cfg = {"configurable": {"thread_id": "t"}}
+    prev = agent.invoke({"user_id": "u", "query": "推荐跑鞋，800以内"}, cfg)
+    last = prev["shown"][-1]
+    agent.model = ScriptedModel([
+        [("update_shopping_state", {"ops": []}), ("load_skill", {"name": "product_detail"})],
+        [("get_product_detail", {"product_id": last})],
+        [("verify_evidence", {"product_id": last, "constraints": {}})],
+        "这款的详情如下。",
+    ])
+    out = agent.invoke({"user_id": "u", "query": "最后一个怎么样"}, cfg)
+    assert out["route"] == "detail"
+
+
+def test_switching_category_drops_previous_category_constraints():
+    agent = build_agent(CATALOG, SETTINGS, KVStore(), None)
+    cfg = {"configurable": {"thread_id": "t"}}
+    agent.invoke({"user_id": "u", "query": "500以内耳机不要小米"}, cfg)
+    agent.model = ScriptedModel([[("update_shopping_state", {"ops": [{"op": "set", "field": "category", "value": "跑鞋"}]})], "好的"])
+    out = agent.invoke({"user_id": "u", "query": "换个话题，看看跑鞋"}, cfg)
+    c = out["constraints"]
+    assert c["category"] == "跑鞋" and c.get("brands_exclude") in ([], None) and c.get("budget_max") is None
+
+
+def test_show_products_tells_model_why_other_category_was_not_shown():
+    out, model, _ = run([
+        [STATE, ("load_skill", {"name": "product_discovery"})],
+        [("show_products", {"product_ids": ["K04"]})],
+        "好的",
+    ])
+    content = tool_results(model, 3)[-1]["content"]
+    assert "未展示" in content and "update_shopping_state 切过去" in content
+
+
+def test_bare_tools_prompt_does_not_mention_load_skill():
+    from shopping_agent.loop import system_prompt
+
+    agent = build_agent(CATALOG, SETTINGS, KVStore(), None, ablate=frozenset({"skills"}))
+    assert "load_skill" not in agent.system_prompt and "load_skill" in system_prompt(True)

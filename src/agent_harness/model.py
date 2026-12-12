@@ -77,6 +77,12 @@ class OpenAIModel:
         self.model = model
         self.name = f"openai:{model}"
 
+    async def aclose_loop_client(self) -> None:
+        """关掉当前事件循环里的客户端（同步入口每轮结束时调用）。"""
+        if self._fixed is None and self._client is not None and self._client_loop is asyncio.get_running_loop():
+            client, self._client, self._client_loop = self._client, None, None
+            await client.close()
+
     def _client_for_loop(self) -> Any:
         """每个事件循环一个客户端。
 

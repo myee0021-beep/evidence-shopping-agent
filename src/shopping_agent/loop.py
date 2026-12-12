@@ -56,11 +56,19 @@ MEMORY_DIR = Path(__file__).resolve().parents[2] / "data" / "memory"
 SYSTEM_PROMPT = """你是一个基于证据做推荐的购物助手。
 
 规则：
-- 每轮先调用 update_shopping_state，只写用户这句话带来的约束变化；再用 load_skill 加载合适的 skill，按它的说明做；
+- 每轮先调用 update_shopping_state，只写用户这句话带来的约束变化；{skill_rule}
 - 只有 show_products 展示出来的商品才算推荐；回复里的价格只能用核验过的详情价，不要编造价格和库存；
 - 品类、预算、排除品牌是硬约束，不能放宽；工具重试后仍失败时如实告诉用户，不要放宽条件；
 - 同一步里互不依赖的工具调用（比如多个商品的详情）一起发起；
 - 商品库里只有这几个品类：蓝牙耳机、手机、跑鞋、机械键盘。写约束和检索时用这些标准名称。"""
+
+SKILL_RULE = "再用 load_skill 加载合适的 skill，按它的说明做；"
+# 裸工具消融：不能提 load_skill，否则模型会去调一个不存在的工具（第一次大模型评测里裸工具的“工具调用正确率 0%”就是这么来的）
+BARE_RULE = "然后直接用工具完成任务（找商品：检索 -> 详情 -> 核验 -> show_products 展示；问某一个或对比：详情 -> 核验 / 对比）；"
+
+
+def system_prompt(skills: bool = True) -> str:
+    return SYSTEM_PROMPT.replace("{skill_rule}", SKILL_RULE if skills else BARE_RULE)
 
 PER_TURN = {
     "intent": None, "skill": None, "clarify_reason": None, "focus": [], "refs": [], "candidates": [],
@@ -81,7 +89,7 @@ def pinned_state(state: dict[str, Any]) -> list[dict[str, Any]]:
         "已加载的 skill": state.get("skill"),
     }
     return [
-        {"role": "system", "content": SYSTEM_PROMPT + "\n\n可用的 skill（用 load_skill 加载完整说明）：\n" + skill_catalog()},
+        {"role": "system", "content": system_prompt() + "\n\n可用的 skill（用 load_skill 加载完整说明）：\n" + skill_catalog()},
         {"role": "system", "name": "shopping_state", "content": json.dumps(body, ensure_ascii=False)},
     ]
 
@@ -167,7 +175,10 @@ def make_fact_check_hook(catalog: Catalog):
     def check(state: dict[str, Any], text: str) -> str | None:
         bad = fact_check(text, allowed_prices(state))
         state["fact_check_bad"] = bad
-        return f"回复里的价格 {bad} 没有经过核验，请只使用工具返回的核验价重新回复" if bad else None
+        return (
+            f"（内部检查，用户看不到）回复里的价格 {bad} 不是核验过的详情价。直接给出改正后的完整回复："
+            "只用工具返回的核验价，不要提到核验、检查或上一条回复，也不要道歉。"
+        ) if bad else None
 
     return check
 
@@ -251,7 +262,7 @@ class AgentRuntime(Agent):
             model=model or RulePolicy(catalog, settings, parser, self.ablate),
             tool_ctx=ctx,
             settings=settings,
-            system_prompt=SYSTEM_PROMPT,
+            system_prompt=system_prompt(skills="skills" not in self.ablate),
             skills=library,
             core_tools=("update_shopping_state", "load_skill", "todo_write"),
             hooks=shopping_hooks + (agent_hooks or AgentHooks()),

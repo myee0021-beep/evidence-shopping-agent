@@ -90,7 +90,17 @@ class Agent:
     # ---------- 对外接口 ----------
 
     def invoke(self, inputs: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
-        return tracing.run_sync(self.ainvoke(inputs, config))
+        async def once() -> dict[str, Any]:
+            try:
+                return await self.ainvoke(inputs, config)
+            finally:
+                # 同步入口每轮一个新事件循环：在循环关掉之前把这个循环里的模型客户端关掉。
+                # 不关的话，旧客户端被回收时会把关连接的回调排到已经关掉的循环上，打出 “Event loop is closed”
+                close = getattr(self.model, "aclose_loop_client", None)
+                if close is not None:
+                    await close()
+
+        return tracing.run_sync(once())
 
     async def ainvoke(self, inputs: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
         conf = config.get("configurable", {})

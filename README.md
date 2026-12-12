@@ -285,7 +285,7 @@ python -m shopping_agent.tools                               # 重新生成 docs
 - [x] Skill / Tool 分层、Delta Merge、Retry / Re-plan / Clarify 决策、asyncio 并行与超时取消、HTTP API + SDK
 - [x] 参考 pi：事件流 + SSE、tool 钩子、执行模式、content / data、会话树（分叉、导出轨迹）、AGENTS.md
 - [x] 编排换成 pi / Claude Code 式主循环：SKILL.md 渐进加载、生命周期钩子、规则策略 / 大模型两种驱动，去掉 LangGraph
-- [ ] 用大模型驱动主循环跑一遍两套用例，和规则策略对比（第一次跑暴露的 3 个环境问题已修，见 Bad Case 4；待重跑）
+- [x] 用大模型（DeepSeek）驱动主循环跑两套用例：第一次有效结果和逐条归因见 [Bad Case 5](docs/bad_cases.md)，修复后待 k=3 重跑
 - [x] 抽出通用 `agent_harness`；入口分流；第二个领域（截止日期提醒，含删除确认和主动提醒）
 - [x] Plan：`todo_write` + 定期回看；一句话多品类按计划逐项推荐
 - [x] 四层文件记忆（global / project / user / session），通过 context 钩子加载

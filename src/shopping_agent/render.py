@@ -48,10 +48,16 @@ def classify_outcome(s: dict[str, Any]) -> tuple[str, str | None]:
         return s["route_hint"], None
     evidence = s.get("evidence", {})
     focus = s.get("focus", [])
+    if not focus and not s.get("shown_this_turn"):
+        # 大模型自己做指代消解，直接对商品 ID 拉详情，不会填 focus：按本轮拉过详情、且上一轮展示过的商品算。
+        # 不这样判，大模型答对了“第二个怎么样”也会被记成 fallback（第一次大模型评测里 4 轮是这么错的）
+        prev = {it["id"] for it in s.get("shown_snapshot", {}).get("items", [])}
+        focus = [p for p in s.get("fetched", []) if p in prev]
     focus_ok = bool(focus) and all(p in evidence for p in focus)
-    if s.get("skill") == "product_compare" and focus_ok and s.get("comparison"):
+    searched = "search_products" in called
+    if focus_ok and s.get("comparison") and (s.get("skill") == "product_compare" or "compare_products" in called):
         return "compare", None
-    if s.get("skill") == "product_detail" and focus_ok:
+    if focus_ok and (s.get("skill") == "product_detail" or (not searched and s.get("skill") is None and len(focus) == 1)):
         return "detail", None
     kinds = [e["kind"] for e in s.get("tool_errors", [])]
     if any(ToolErrorKind(k) in SERVICE_FAILURES for k in kinds):

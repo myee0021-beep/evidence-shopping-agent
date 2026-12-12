@@ -16,3 +16,13 @@ allowed-tools: search_products, get_product_detail, verify_evidence, show_produc
      品类、预算、排除品牌是硬约束，不能放宽。
    - 放宽不了：用 `purpose: nearest` 检索（不带预算上限），对价格最低的那个拉详情、核验，告诉用户最接近的选项和价格。
 5. 回复里的价格只能用核验过的详情价。放宽了什么要告诉用户。
+
+## 一句话里有多个品类
+
+比如“500 以内的降噪耳机，再来一把 300 以内的机械键盘”：
+
+1. 先用 `todo_write` 列计划，每个品类一项，第一项标 `in_progress`；
+2. 对每一项：`update_shopping_state` 切到这个品类和它自己的约束（预算不要串到别的品类）-> 检索 -> 详情 -> 核验 -> `show_products`；
+   `show_products` 只展示**当前**品类的商品，所以必须先切品类再展示；同一轮里多次展示会接着编号；
+3. 每做完一项就用 `todo_write` 标成 `completed`，再开始下一项；
+4. 最后的回复按品类分组，序号和展示的编号一致。

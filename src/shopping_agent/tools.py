@@ -207,11 +207,16 @@ def _session() -> dict[str, Any]:
     return require_session()
 
 
+CATEGORY_SCOPED = ("budget_min", "budget_max", "brands_include", "brands_exclude", "features")
+
+
 class UpdateStateArgs(BaseModel):
     ops: list[dict[str, Any]] = Field(
         default_factory=list,
         description="约束变化，每项 {op: set|unset|add|remove|reset, field, value}；"
-        "field 取 category / budget_min / budget_max / brands_include / brands_exclude / features",
+        "field 取 category / budget_min / budget_max / brands_include / brands_exclude / features。"
+        "“还是看看索尼的 / 就要索尼”：brands_exclude remove 索尼，同时 brands_include add 索尼；"
+        "换品类时只 set category，上一品类的预算、品牌、属性会自动清掉",
     )
     source: Literal["user", "relative"] = Field(
         "user", description="user：用户这句话说的；relative：由“更便宜的”这类相对说法推出来的（不进长期记忆）"
@@ -244,6 +249,15 @@ def update_shopping_state(a: UpdateStateArgs, ctx: ToolContext) -> dict[str, Any
     delta = StateDelta(source=a.source, ops=[DeltaOp(**o) for o in a.ops])
     merged = apply_delta(prev, delta)
     constraints, notes = merged.constraints, list(merged.conflicts)
+    if prev.get("category") and constraints.get("category") and constraints["category"] != prev["category"]:
+        # 约束是按品类说的（“耳机不要小米”不代表手机也不要小米）。这条写在代码里，不靠模型记得去 reset：
+        # 第一次大模型评测里，“换个话题，看看跑鞋”之后排除小米还留着
+        touched = {o.field for o in delta.ops}
+        dropped = [k for k in CATEGORY_SCOPED if k in constraints and k not in touched and constraints[k] not in (None, [])]
+        for k in dropped:
+            constraints = {**constraints, k: [] if isinstance(constraints[k], list) else None}
+        if dropped:
+            notes.append(f"换成{constraints['category']}，上一个品类的 {'、'.join(dropped)} 不再沿用")
     s.setdefault("deltas", []).append({"source": a.source, "ops": [o.short() for o in delta.ops]})
     if a.source == "user":
         # 只记录用户这句话带来的变化；画像预填、“更便宜的”不算用户原话，不进长期记忆
@@ -298,7 +312,10 @@ class ShowArgs(BaseModel):
     downstream="证据层",
     group="session",
     execution_mode="sequential",
-    to_content=lambda r: "\n".join(r["cards"]) if r["shown"] else f"没有可以展示的商品：{r['rejected']}",
+    to_content=lambda r: ("\n".join(r["cards"]) if r["shown"] else "没有可以展示的商品")
+    + (f"\n未展示：{r['rejected']}" if r["rejected"] else "")
+    + ("\n提示：show_products 只展示当前品类的商品。一句话要多个品类时，每个品类先 update_shopping_state 切过去，"
+       "再检索、展示（同一轮里会接着编号）" if any("category" in str(v) for v in r["rejected"].values()) else ""),
 )
 def show_products(a: ShowArgs, ctx: ToolContext) -> dict[str, Any]:
     from statistics import mean
@@ -330,6 +347,7 @@ def show_products(a: ShowArgs, ctx: ToolContext) -> dict[str, Any]:
         shown.append(pid)
     if not shown:
         return {"shown": [], "rejected": rejected, "cards": [], "route": None}
+    s.setdefault("plan_constraints", {})[effective.get("category")] = effective  # 每个品类按展示时的约束判
     # 同一轮里多次展示（计划里每个品类各展示一次）就累加，序号接着往下排，“第四个”能指到第二个品类的商品
     before = s["shown"] if s.get("shown_this_turn") else []
     offset = len(before)

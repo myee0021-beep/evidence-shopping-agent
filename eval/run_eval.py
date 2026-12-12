@@ -135,8 +135,8 @@ def run(args) -> dict:
                         node_lat[f"tool:{e['tool']}"].append(e["latency_ms"])
                 fails = []
 
-                if "route" in exp:
-                    ok = out["route"] == exp["route"]
+                if "route" in exp:  # 列表：几种都算对（只用于确实有歧义的说法，比如展示了 3 个时说“这两个”）
+                    ok = out["route"] in exp["route"] if isinstance(exp["route"], list) else out["route"] == exp["route"]
                     m["route_accuracy"].append(ok)
                     ok or fails.append(f"route={out['route']} 期望 {exp['route']}")
 
