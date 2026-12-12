@@ -6,7 +6,7 @@
 | --- | --- | --- | --- |
 | Retry | 下游**暂时**不可用 | tool 返回 timeout / unavailable，且 tool 是只读的 | tool 网关（tools.acall_tool） |
 | Re-plan | 条件**太严**，找不到商品 | 检索和证据都成功了，但没有可推荐的商品，且还有软约束可放宽 | 模型（规则策略按 decide() 的结论）重新检索 |
-| Clarify | 信息**不够**，没法动手 | 没有品类；“第二个”指不到商品 | 选 skill 时（规则策略用 skills.select_skill，大模型读 SKILL.md 的 description） |
+| Clarify | 信息**不够**，没法动手 | 没有品类；“第二个”指不到商品 | 第一步：规则策略用 skills.select_task 判断，大模型自己判断（不加载 skill，直接问） |
 | Fallback | 以上都做不了 | 服务重试后仍失败；或硬约束下确实没有商品 | 模型给最终回复；路由由 render.classify_outcome 判定 |
 
 最容易混的是 Retry 和 Re-plan：服务挂了的时候候选池也是空的，看起来和“条件太严”一样。
@@ -37,7 +37,7 @@ class Action(str, Enum):
 class Situation:
     """规则策略做决定时看的全部信息。都来自结构化状态（PostToolUse 钩子记录的候选、证据、失败）。"""
 
-    skill: str
+    task: str  # discover | refine | detail | compare | clarify | guard（见 skills.select_task）
     usable: int  # 证据层校验通过、可以推荐的商品数
     candidates: int  # 检索得到的候选数
     tool_failures: tuple[str, ...] = ()  # 本轮失败的 tool 调用的 error_kind（已经重试过）
@@ -56,19 +56,19 @@ class Decision:
 
 
 def decide(s: Situation) -> Decision:
-    if s.skill == "safety_guard":
+    if s.task == "guard":
         return Decision(Action.GUARD, "probing_intent")
-    if s.skill == "clarify_need":
+    if s.task == "clarify":
         return Decision(Action.CLARIFY, s.clarify_reason or "missing_slot")
 
     service_failed = any(ToolErrorKind(k) in SERVICE_FAILURES for k in s.tool_failures)
 
-    if s.skill in ("product_compare", "product_detail"):
+    if s.task in ("compare", "detail"):
         if not s.focus_missing:
             return Decision(Action.PROCEED, "evidence_complete")
         return Decision(Action.FALLBACK, "service_unavailable" if service_failed else "product_not_found")
 
-    # product_discovery / budget_refine
+    # discover / refine
     if s.usable > 0:
         return Decision(Action.PROCEED, "has_usable_candidates", {"partial_tool_failures": len(s.tool_failures)})
     if service_failed:

@@ -141,7 +141,7 @@ class Agent:
         start = time.perf_counter()
         s = self.sessions.latest(thread_id) or self._new_state(thread_id, user_id)
         s["turn"] += 1
-        s.update(thread_id=thread_id, user_id=user_id, query=query, skill=None, tools_called=[], _todo_rounds=0, blocked=False)
+        s.update(thread_id=thread_id, user_id=user_id, query=query, skill=None, skills_used=[], tools_called=[], _todo_rounds=0, blocked=False)
         trace_id = request_id or tracing.trace_id_var.get()
         events: list[dict[str, Any]] = []
         status, error = "ok", None
@@ -179,7 +179,7 @@ class Agent:
                 events.append({
                     **tracing.current(), "type": "turn", "agent": self.name, "status": status, "error": error,
                     "latency_ms": round((time.perf_counter() - start) * 1000, 2), "model": self.model.name,
-                    "steps": sum(1 for e in events if e["type"] == "step"), "skill": s.get("skill"),
+                    "steps": sum(1 for e in events if e["type"] == "step"), "skill": s.get("skill"), "skills_used": s.get("skills_used", []),
                     "todos": s.get("todos", []),
                     **({"traceback": s.pop("_traceback")} if s.get("_traceback") else {}),
                     **s.pop("_summary", {}),
@@ -197,7 +197,8 @@ class Agent:
         deterministic = getattr(self.model, "deterministic", False)
         nag_every = getattr(self.settings, "todo_nag_every", 3)
         for step in range(1, self.settings.max_steps + 1):
-            with tracing.scope(node=f"step-{step}", skill=s.get("skill"), allowed_tools=self.allowed(s), span=tracing.new_span_id()):
+            allowed = (lambda: self.allowed(s)) if self.skills is not None else None
+            with tracing.scope(node=f"step-{step}", skill=s.get("skill"), allowed_tools=allowed, span=tracing.new_span_id()):
                 await tracing.emit("turn_start", step=step)
                 t0 = time.perf_counter()
                 msg = await self.model.complete(
@@ -247,14 +248,29 @@ class Agent:
         return text
 
     async def _execute(self, calls: list) -> list[dict[str, Any]]:
-        """一步里的多个工具调用：全部可并行就并行（信号量限流），否则按顺序。结果顺序和调用顺序一致。"""
+        """一步里的多个工具调用，按顺序分段：串行工具（改状态的：load_skill、update_shopping_state……）单独按顺序执行，
+        相邻的并行工具成一批并发（信号量限流）。比如 [load_skill, 详情×5, 价格×5] 是先加载 skill，再 10 个并发。
+        结果顺序和调用顺序一致。"""
         reg = self.registry
-        parallel = (
-            getattr(self.settings, "parallel_tools", True)
-            and len(calls) > 1
-            and all(c.name in reg and reg[c.name].execution_mode == "parallel" for c in calls)
-        )
-        jobs = [lambda c=c: acall_tool(c.name, c.args, self.ctx) for c in calls]
-        if parallel:
-            return await gather_limited(jobs, self.settings.tool_concurrency)
-        return [await job() for job in jobs]
+        allow_parallel = getattr(self.settings, "parallel_tools", True)
+        results: list[dict[str, Any]] = []
+        batch: list = []
+
+        async def flush() -> None:
+            if not batch:
+                return
+            jobs = [lambda c=c: acall_tool(c.name, c.args, self.ctx) for c in batch]
+            if allow_parallel and len(jobs) > 1:
+                results.extend(await gather_limited(jobs, self.settings.tool_concurrency))
+            else:
+                results.extend([await job() for job in jobs])
+            batch.clear()
+
+        for c in calls:
+            if c.name in reg and reg[c.name].execution_mode == "parallel":
+                batch.append(c)
+                continue
+            await flush()
+            results.append(await acall_tool(c.name, c.args, self.ctx))
+        await flush()
+        return results

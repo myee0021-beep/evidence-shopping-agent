@@ -25,7 +25,8 @@ def test_chat_returns_product_cards_and_request_id(http):
     r = http.post("/v1/chat", json={"user_id": "u1", "query": "想买个500以内的蓝牙耳机，不要小米"}, headers={"X-Request-ID": "req-1"})
     assert r.status_code == 200 and r.headers["X-Request-ID"] == "req-1"
     body = r.json()
-    assert body["skill"] == "product_discovery" and body["route"] == "recommend" and body["turn"] == 1
+    assert body["skill"] == "product_recommendation" and body["route"] == "recommend" and body["turn"] == 1
+    assert body["skills"][0] == "product_discovery" and "review_insight" in body["skills"]
     assert [p["ord"] for p in body["products"]] == [1, 2, 3]
     assert all(p["price"] <= 500 and p["in_stock"] for p in body["products"])
     assert "trace" not in body  # 只有 debug 才返回 trace
@@ -42,7 +43,7 @@ def test_sdk_multi_turn_keeps_thread(http):
     first = c.chat("想买个500以内的蓝牙耳机，不要小米")
     r = c.chat("第一个和第三个对比一下")
     assert r.thread_id == first.thread_id and r.turn == 2
-    assert r.skill == "product_compare" and [p.id for p in r.products] == [first.products[0].id, first.products[2].id]
+    assert r.skill == "product_comparison" and [p.id for p in r.products] == [first.products[0].id, first.products[2].id]
     st = c.state()
     assert st["constraints"]["brands_exclude"] == ["小米"] and st["turn"] == 2
 
@@ -72,12 +73,15 @@ def test_validation_errors(http):
 def test_tools_and_skills_endpoints(http):
     tools = [t["function"]["name"] for t in http.get("/v1/tools").json()]
     assert tools == [
-        "search_products", "filter_by_attributes", "get_product_detail", "verify_evidence", "compare_products",  # Product Discovery
+        "search_products", "filter_by_attributes", "get_product_detail", "get_price", "get_stock", "get_reviews",
+        "verify_evidence", "compare_products", "rank_products",  # 商品工具（9 个原子能力）
         "update_shopping_state", "show_products",  # 购物的会话工具
         "load_skill", "todo_write",  # 通用 harness 提供的核心工具
     ]
     skills = http.get("/v1/skills").json()
-    assert len(skills) == 6 and skills[-1]["name"] == "clarify_need"
+    assert [s["name"] for s in skills] == [
+        "product_discovery", "product_profiling", "review_insight", "product_filtering", "product_comparison", "product_recommendation",
+    ] and skills[0]["layer"] == "信息获取与理解"
 
 
 def test_concurrent_requests_on_one_thread_are_serialized():
@@ -107,7 +111,7 @@ def test_client_retries_5xx_with_same_request_id():
         body = json.loads(request.content)
         return httpx.Response(
             200,
-            json={"request_id": seen[-1], "thread_id": "t1", "turn": 1, "skill": "clarify_need", "route": "clarify",
+            json={"request_id": seen[-1], "thread_id": "t1", "turn": 1, "skill": None, "route": "clarify",
                   "response": "想买哪类商品？", "products": [], "notes": [], "user": body["user_id"]},
         )
 

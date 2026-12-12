@@ -35,7 +35,7 @@ agent_harness/          通用：任何领域都要的东西（不 import 任何
 ├── model.py            模型协议 + OpenAI 兼容 function calling（每个事件循环一个客户端）
 ├── tracing.py / store.py / errors.py
 │
-shopping_agent/         领域：购物（工具、6 个 skill、规则策略、证据层、约束合并、长期记忆、HTTP 服务）
+shopping_agent/         领域：购物（13 个工具、两层 6 个 skill、规则策略、证据层、约束合并、长期记忆、HTTP 服务）
 deadline_agent/         领域：截止日期提醒（3 个工具、1 个 skill、规则策略，不到 250 行）
 personal_agent/         组装：两个领域挂到一个 Router 上
 ```
@@ -82,6 +82,9 @@ Plan、Skills、记忆都不是另一套引擎，而是挂在循环上的**工�
 | 工具 | PreToolUse | `skill_allowlist_hook`、`permission_hook`、`hard_constraint_hook` | skill 没声明的工具不能调；删除截止日期需要确认；模型漏传的硬约束补回去 |
 | 输出 | `stop` | `fact_check` | 回复里的价格必须是证据层核验过的，不是就打回重写 |
 | 预算 | `max_steps` | 循环 | 购物一轮最多 20 步，超了兜底 |
+
+skill 白名单按**调用那一刻**已加载的 skill 判断（主循环放进 contextvar 的是一个函数，不是固定集合），
+所以同一步里可以先 `load_skill` 再调它的工具；一步里的调用按顺序分段执行，串行工具（加载 skill、改状态）先做，相邻的并行工具成批并发。
 
 门控的原则：**不靠模型自觉的保证都放在门控里**，写成代码、能单测、能在 trace 里看到被拦了什么。
 被门控拦下的调用在归因里优先级最高（`skill_or_permission@<工具>`），因为后面的“路由不对”“没推荐出来”都只是它的结果。

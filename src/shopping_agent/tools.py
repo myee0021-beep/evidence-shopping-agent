@@ -3,23 +3,28 @@
 主循环（loop.py，参考 pi / Claude Code）每一步把工具列表交给模型，模型返回要调用的工具，
 网关执行后把结果追加进对话。工具分两组（参数和返回值见 docs/tools.md，可用 `python -m shopping_agent.tools` 重新生成）：
 
-**Product Discovery（5 个，对应下游服务，都是只读的）**
+**商品工具（9 个原子能力，只读；按 skill 分组，skill 的 allowed-tools 决定当前能调哪些）**
 
-| tool | 下游 | I/O |
-| --- | --- | --- |
-| search_products | 搜索服务 | 同步计算 |
-| filter_by_attributes | 属性服务 | 同步计算 |
-| get_product_detail | 商品详情服务（RPC） | 异步 |
-| verify_evidence | 价格 / 库存 / 店铺服务 | 同步计算 |
-| compare_products | 详情 + 证据 | 同步计算 |
+| skill | tool | 下游 | I/O |
+| --- | --- | --- | --- |
+| Product Discovery | search_products | 搜索服务 | 同步计算 |
+| Product Profiling | get_product_detail | 商品详情服务（RPC） | 异步 |
+| Product Profiling | get_price | 实时价格服务 | 异步 |
+| Product Profiling | get_stock | 库存服务 | 异步 |
+| Review Insight | get_reviews | 评论服务 | 异步 |
+| Product Filtering | verify_evidence | 价格 / 库存 / 店铺 + 硬约束复核 | 同步计算 |
+| Product Filtering | filter_by_attributes | 属性服务 | 同步计算 |
+| Product Comparison | compare_products | 详情 + 证据 + 评论 | 同步计算 |
+| Product Recommendation | rank_products | 证据 + 评论 + 软偏好 | 同步计算 |
 
-**会话工具（3 个，读写当前会话的结构化状态，串行执行）**
+**会话工具（4 个，读写当前会话的结构化状态，串行执行）**
 
 | tool | 作用 |
 | --- | --- |
 | update_shopping_state | 把这句话带来的约束变化（delta）合并进购物状态 |
 | load_skill | 加载一个 skill 的完整说明（SKILL.md），同时把可用工具切换成它声明的那些 |
-| show_products | 把商品作为推荐展示给用户。按会话约束重新核验，只展示通过的，并写展示快照 |
+| todo_write | 写 / 更新这一轮的计划 |
+| show_products | 把商品作为推荐展示给用户（Product Recommendation 的最后一步）。按会话约束重新核验，只展示通过的，并写展示快照 |
 
 “只推荐核验过的商品”靠 show_products 保证，不靠模型自觉：模型传什么 ID 都会被重新核验。
 
@@ -60,6 +65,7 @@ from . import retrieval
 from .catalog import Catalog
 from .config import Settings
 from .evidence import build_evidence, hard_violations
+from .profiling import normalize_specs, pros_cons, review_aspects, spec_text
 
 # 购物 Agent 自己的工具注册表（通用 harness 里每个领域 Agent 各有一个）
 REGISTRY = ToolRegistry()
@@ -78,7 +84,7 @@ class ToolContext:
     registry: ToolRegistry = field(default_factory=lambda: REGISTRY)
 
 
-# ---------- 5 个 Product Discovery tool ----------
+# ---------- 商品工具 ----------
 
 
 class SearchArgs(BaseModel):
@@ -124,22 +130,86 @@ class DetailArgs(BaseModel):
     product_id: str = Field(description="商品 ID")
 
 
+async def _rpc(ctx: ToolContext, pid: str):
+    if ctx.settings.detail_latency_ms:
+        await asyncio.sleep(ctx.settings.detail_latency_ms / 1000)  # 模拟下游 RPC 时延
+    if pid not in ctx.catalog:
+        raise KeyError(f"product {pid} not found")
+    return ctx.catalog[pid]
+
+
 @tool(
     "get_product_detail",
-    "获取商品详情页信息（价格、库存、商家、属性、更新时间）",
+    "获取商品详情页的静态信息（品牌、商家、评分、属性、规格），规格单位已归一化（重量 g、长度 cm、时长 小时）。"
+    "价格和库存是实时数据，用 get_price / get_stock",
     DetailArgs,
     downstream="商品详情服务（PDP）",
     to_content=lambda d: (
-        f"{d['title']}（{d['id']}）：详情价 {d['detail_price'] if d['detail_price'] is not None else d['price']} 元，"
-        f"{'有货' if d['stock'] > 0 else '缺货'}，评分 {d['rating']}，商家 {d['seller']}"
+        f"{d['title']}（{d['id']}）：{d['brand']}，商家 {d['seller']}，评分 {d['rating']}，销量 {d['sales']}，"
+        f"属性 {'、'.join(d['features']) or '无'}，规格 " + "、".join(f"{k} {spec_text(v)}" for k, v in d["specs"].items())
     ),
 )
 async def get_product_detail(a: DetailArgs, ctx: ToolContext) -> dict[str, Any]:
-    if ctx.settings.detail_latency_ms:
-        await asyncio.sleep(ctx.settings.detail_latency_ms / 1000)  # 模拟详情服务的 RPC 时延
-    if a.product_id not in ctx.catalog:
-        raise KeyError(f"product {a.product_id} not found")
-    return ctx.catalog[a.product_id].model_dump(mode="json")
+    p = await _rpc(ctx, a.product_id)
+    d = p.model_dump(mode="json", exclude={"price", "detail_price", "stock", "reviews"})
+    d["specs"] = normalize_specs(p.specs)
+    return d
+
+
+@tool(
+    "get_price",
+    "查询商品实时价格（详情页价格）。和列表页价格不一致时会标出来，推荐和预算判断只认这里的价格",
+    DetailArgs,
+    downstream="实时价格服务",
+    to_content=lambda d: f"{d['product_id']}：实时价 {d['price']} 元" + (f"（列表页写 {d['list_price']} 元，不一致）" if d["conflict"] else ""),
+)
+async def get_price(a: DetailArgs, ctx: ToolContext) -> dict[str, Any]:
+    p = await _rpc(ctx, a.product_id)
+    price = p.detail_price if p.detail_price is not None else p.price
+    return {"product_id": p.id, "price": price, "list_price": p.price, "conflict": price != p.price,
+            "updated_at": p.updated_at.isoformat()}
+
+
+@tool(
+    "get_stock",
+    "查询商品库存",
+    DetailArgs,
+    downstream="库存服务",
+    to_content=lambda d: f"{d['product_id']}：{'有货（' + str(d['stock']) + ' 件）' if d['in_stock'] else '缺货'}",
+)
+async def get_stock(a: DetailArgs, ctx: ToolContext) -> dict[str, Any]:
+    p = await _rpc(ctx, a.product_id)
+    return {"product_id": p.id, "stock": p.stock, "in_stock": p.stock > 0}
+
+
+class ReviewArgs(BaseModel):
+    product_id: str = Field(description="商品 ID")
+    limit: int = Field(8, ge=1, le=50, description="最多取多少条评论")
+
+
+def _review_content(d: dict[str, Any]) -> str:
+    def fmt(names):
+        return "、".join(f"{a}（{d['aspects'][a]['positive']}/{d['aspects'][a]['mentions']} 好评）" for a in names) or "无"
+    sample = "；".join(f"「{q[1]}」" for a in (d["cons"] or d["pros"])[:1] for q in d["aspects"][a]["quotes"][:1])
+    return f"{d['product_id']}：{d['count']} 条评论，均分 {d['avg_rating']}；优点 {fmt(d['pros'])}；高频痛点 {fmt(d['cons'])}" + (
+        f"；例：{sample}" if sample else "")
+
+
+@tool(
+    "get_reviews",
+    "拉取商品评论，并按方面（续航、降噪、尺码……）统计好评 / 差评，给出优点、高频痛点和原文出处",
+    ReviewArgs,
+    downstream="评论服务",
+    to_content=_review_content,
+)
+async def get_reviews(a: ReviewArgs, ctx: ToolContext) -> dict[str, Any]:
+    p = await _rpc(ctx, a.product_id)
+    reviews = [r.model_dump(mode="json") for r in sorted(p.reviews, key=lambda r: r.date, reverse=True)[: a.limit]]
+    aspects = review_aspects(reviews, p.category)
+    pros, cons = pros_cons(aspects)
+    avg = round(sum(r["rating"] for r in reviews) / len(reviews), 2) if reviews else None
+    return {"product_id": p.id, "count": len(reviews), "avg_rating": avg, "aspects": aspects, "pros": pros, "cons": cons,
+            "reviews": [{"id": r["id"], "rating": r["rating"], "text": r["text"]} for r in reviews]}
 
 
 class VerifyArgs(BaseModel):
@@ -172,13 +242,21 @@ class CompareArgs(BaseModel):
 
 @tool(
     "compare_products",
-    "按详情价对比多个商品的价格、评分、商家和属性",
+    "把多个商品按同一组维度对齐：实时价、评分、商家、属性、规格（归一化后的单位）、评论里的优点和痛点；给出每个维度谁更好",
     CompareArgs,
     downstream="详情 + 证据",
     to_content=lambda r: "；".join(f"{it['title']} {it['price']} 元 评分 {it['rating']}" for it in r["items"])
-    + f"。更便宜：{r['cheapest']}，评分更高：{r['best_rated']}",
+    + f"。更便宜：{r['cheapest']}，评分更高：{r['best_rated']}"
+    + "".join(f"；{dim}：{v}" for dim, v in r["dimensions"].items()),
 )
 def compare_products(a: CompareArgs, ctx: ToolContext) -> dict[str, Any]:
+    from agent_harness.tools import current_session
+
+    sess = current_session() or {}
+
+    def review_of(pid: str) -> dict[str, Any]:  # 评价维度用 review_insight 的结果；没跑过就留空
+        return sess.get("review_insight", {}).get(pid) or {"pros": [], "cons": [], "aspects": {}}
+
     items = []
     for pid in a.product_ids:
         p = ctx.catalog[pid]
@@ -193,11 +271,79 @@ def compare_products(a: CompareArgs, ctx: ToolContext) -> dict[str, Any]:
                 "features": p.features,
                 "in_stock": ev["in_stock"],
                 "issues": ev["issues"],
+                "specs": normalize_specs(p.specs),
+                "review": review_of(pid),
             }
         )
     cheapest = min(items, key=lambda x: x["price"])["id"]
     best_rated = max(items, key=lambda x: x["rating"])["id"]
-    return {"items": items, "cheapest": cheapest, "best_rated": best_rated}
+    dims: dict[str, str] = {}
+    for key in sorted({k for it in items for k in it["specs"]}):  # 规格按归一化后的值对齐比较
+        vals = [(it["title"], it["specs"].get(key)) for it in items]
+        if all(v and v["value"] is not None for _, v in vals):
+            dims[key] = "，".join(f"{t} {spec_text(v)}" for t, v in vals)
+    for it in items:
+        rv = it["review"]
+        if rv["pros"] or rv["cons"]:
+            dims[f"{it['title']} 口碑"] = f"优点 {'、'.join(rv['pros']) or '无'}；痛点 {'、'.join(rv['cons']) or '无'}"
+    return {"items": items, "cheapest": cheapest, "best_rated": best_rated, "dimensions": dims}
+
+
+FEATURE_ASPECT = {"降噪": "降噪", "长续航": "续航", "轻量": "轻量", "缓震": "缓震", "热插拔": "手感"}
+
+
+class RankArgs(BaseModel):
+    product_ids: list[str] = Field(min_length=1, description="通过了硬约束过滤（verify_evidence 可推荐）的商品 ID")
+    focus: list[str] = Field(default_factory=list, description="用户在意的点，如“续航”“降噪”“性价比”；不传就用购物状态里的属性要求")
+
+
+@tool(
+    "rank_products",
+    "给已通过硬约束的商品排序：评分、评论里用户在意方面的好评率、高频痛点、性价比、软偏好匹配；每个商品给出带数据的推荐理由",
+    RankArgs,
+    downstream="证据 + 评论 + 软偏好",
+    to_content=lambda r: "排序：" + "；".join(f"{x['id']}（{x['score']}：{'，'.join(x['reasons'])}）" for x in r["ranked"])
+    + (f"。未参与排序：{r['skipped']}" if r["skipped"] else ""),
+)
+def rank_products(a: RankArgs, ctx: ToolContext) -> dict[str, Any]:
+    s = _session()
+    c = s.get("constraints", {})
+    focus = a.focus or [FEATURE_ASPECT.get(f, f) for f in c.get("features", [])]
+    budget = c.get("budget_max")
+    ranked, skipped = [], {}
+    for order, pid in enumerate(a.product_ids):
+        ev = s.get("evidence", {}).get(pid)
+        if ev is None or not ev.get("usable"):  # 排序只在过滤之后做：没核验过、或不满足硬约束的不排
+            skipped[pid] = "未通过硬约束核验" if ev else "没有核验结果"
+            continue
+        p = ctx.catalog[pid]
+        # 评价证据来自 review_insight（get_reviews 记在会话里）；没跑过就不算评价分，理由里也不写口碑
+        rv = s.get("review_insight", {}).get(pid) or {"pros": [], "cons": [], "aspects": {}}
+        score, reasons = (p.rating - 4.0) * 1.0, [f"评分 {p.rating}"]
+        cared = [x for x in focus if x in rv["aspects"]]
+        if cared:
+            rate = sum(rv["aspects"][x] for x in cared) / len(cared)
+            score += (rate - 0.5) * 0.8
+            reasons.append("评论里" + "、".join(f"{x}好评率 {rv['aspects'][x]:.0%}" for x in cared))
+        elif rv["pros"]:
+            reasons.append(f"评论常夸{'、'.join(rv['pros'][:2])}")
+        if rv["cons"]:
+            score -= 0.15 * len(rv["cons"])
+            reasons.append(f"注意：评论里{'、'.join(rv['cons'])}差评多")
+        if "性价比" in focus or budget:
+            ref = budget or max(ctx.catalog[x].price for x in a.product_ids)
+            saving = ref - ev["verified_price"]
+            score += max(0.0, saving / ref) * 0.3
+            if budget and saving >= 0.1 * budget:  # 只差几块钱不算理由
+                # 写成百分比：“比预算低 301 元”会被事实校验当成一个没核验过的价格
+                reasons.append(f"比预算低 {saving / budget:.0%}")
+        matched = [f for f in c.get("features", []) if f in p.features]
+        if matched:
+            score += 0.2 * len(matched)
+            reasons.append(f"有{'、'.join(matched)}")
+        ranked.append({"id": pid, "score": round(score, 3), "reasons": reasons, "order": order})
+    ranked.sort(key=lambda x: (-x["score"], x["order"]))
+    return {"ranked": [{k: v for k, v in x.items() if k != "order"} for x in ranked], "skipped": skipped}
 
 
 # ---------- 3 个会话工具 ----------
@@ -295,12 +441,6 @@ def _prefill_from_profile(s: dict[str, Any], constraints: dict[str, Any], ctx: T
     return apply_delta(constraints, d).constraints, [f"沿用你之前的偏好：不看{'、'.join(dislikes)}"]
 
 
-def _on_skill_loaded(state: dict[str, Any], skill: Any) -> None:
-    from .skills import SKILLS
-
-    state["intent"] = SKILLS[skill.name].intent
-
-
 class ShowArgs(BaseModel):
     product_ids: list[str] = Field(min_length=1, description="要推荐给用户的商品 ID，按推荐顺序")
 
@@ -364,7 +504,8 @@ def show_products(a: ShowArgs, ctx: ToolContext) -> dict[str, Any]:
     }
     from .render import card
 
-    cards = [line for i, pid in enumerate(shown, offset + 1) for line in card(i, pid, ctx.catalog, s["evidence"][pid])]
+    cards = [line for i, pid in enumerate(shown, offset + 1)
+             for line in card(i, pid, ctx.catalog, s["evidence"][pid], s.get("ranking", {}).get(pid))]
     return {"shown": shown, "rejected": rejected, "cards": cards, "route": route, "confidence": conf}
 
 
@@ -374,7 +515,7 @@ def show_products(a: ShowArgs, ctx: ToolContext) -> dict[str, Any]:
 def _register_core() -> None:
     from .skills import LIBRARY
 
-    register_load_skill(REGISTRY, LIBRARY, on_load=_on_skill_loaded)
+    register_load_skill(REGISTRY, LIBRARY)
     register_todo(REGISTRY)
 
 

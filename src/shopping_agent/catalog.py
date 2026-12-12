@@ -9,6 +9,13 @@ from pathlib import Path
 from pydantic import BaseModel
 
 
+class Review(BaseModel):
+    id: str
+    rating: int
+    text: str
+    date: date
+
+
 class Product(BaseModel):
     id: str
     title: str
@@ -23,6 +30,8 @@ class Product(BaseModel):
     seller_rating: float | None = None  # None 表示该字段缺失
     features: list[str] = []
     updated_at: date
+    specs: dict[str, str] = {}  # 原始规格，单位不统一（“0.23kg”“230g”），Profiling 负责归一化
+    reviews: list["Review"] = []
 
     @property
     def deep_link(self) -> str:

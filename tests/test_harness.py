@@ -191,7 +191,7 @@ def test_skill_library_version_is_selectable(tmp_path):
     v2 = tmp_path / "skills_v2"
     shutil.copytree(SKILL_DIR, v2)
     md = v2 / "product_discovery" / "SKILL.md"
-    md.write_text(md.read_text().replace("description: 用户要找商品", "description: 【v2】用户要找商品"))
+    md.write_text(md.read_text().replace("description: 第一层", "description: 【v2】第一层"))
     agent = build_agent(CATALOG, SETTINGS, KVStore(), None, skill_dir=v2)
     out = ask(agent, "想买个500以内的蓝牙耳机")
     assert "【v2】" in agent.build_system(out) and out["route"] == "recommend"

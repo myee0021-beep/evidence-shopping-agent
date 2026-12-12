@@ -69,7 +69,7 @@ def test_assistant_http_endpoints():
     app.state.personal = pa()
     http = TestClient(app)
     r = http.post("/v1/assistant/chat", json={"user_id": "u", "thread_id": "t", "query": "500以内的蓝牙耳机"}).json()
-    assert r["domain"] == "shopping" and r["skill"] == "product_discovery"
+    assert r["domain"] == "shopping" and r["skill"] == "product_recommendation"
     r = http.post("/v1/assistant/chat", json={"user_id": "u", "thread_id": "t", "query": "ICLR 投稿 2027-01-22 截止"}).json()
     assert r["domain"] == "deadline"
     assert http.get("/v1/assistant/proactive", params={"user_id": "u"}).json()[0]["domain"] == "deadline"

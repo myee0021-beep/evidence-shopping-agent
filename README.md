@@ -68,12 +68,14 @@ flowchart TB
 ```
 
 - **主循环**（`loop.py`）：`AgentRuntime`。`invoke()`（CLI、评测）和 `ainvoke()`（HTTP）跑同一个异步循环；一轮最多 20 步。
-- **模型**（`model.py`）：默认 `RulePolicy`，规则版导购策略，确定、离线、零成本，产出的工具序列和改造前的执行图一一对应；
+- **模型**（`model.py`）：默认 `RulePolicy`，规则版导购策略，确定、离线、零成本，和大模型一样每一步看结果再决定下一步；
   `AGENT_MODEL=llm` 时用 `OpenAIModel`（function calling）驱动同一个循环。
-- **Skills**：6 个 `SKILL.md`（name / description / allowed-tools），系统提示里只放描述，模型用 `load_skill` 加载正文，
-  同时可用工具切换成它声明的那些（[docs/skills.md](docs/skills.md)）。
-- **Tools**：5 个 Product Discovery 工具 + 3 个会话工具（`update_shopping_state`、`load_skill`、`show_products`），
-  统一经过网关做钩子、校验、超时、重试和 trace（[docs/tools.md](docs/tools.md)）。
+- **Skills**：6 个业务 SOP（`SKILL.md`），分两层——信息获取与理解：Product Discovery、Product Profiling、Review Insight；
+  分析与决策：Product Filtering、Product Comparison、Product Recommendation。系统提示里只放描述，用到时 `load_skill` 加载正文，
+  可用工具切换成它声明的那些；不是固定流水线，模型每一步看结果决定下一个用哪个（[docs/skills.md](docs/skills.md)）。
+- **Tools**：9 个商品工具（检索、详情、实时价格、库存、评论、核验、属性过滤、对比、排序）+ 4 个会话工具
+  （`update_shopping_state`、`load_skill`、`todo_write`、`show_products`），统一经过网关做钩子、校验、超时、重试和 trace（[docs/tools.md](docs/tools.md)）。
+- **商品数据**：39 个模拟商品，带混合单位的规格（g / kg、mm / cm、小时 / 分钟）和模拟评论（`data/gen_reviews_specs.py` 生成）。
 - **会话状态**：`store.SessionStore`，每轮结束存一份快照，续聊和分叉都从这里读；对话历史超过 token 预算时压缩，
   一轮结束后这一轮的工具调用和结果归档到 L0 再移出历史（[docs/context_compression.md](docs/context_compression.md)）。
 - **长期记忆**：`store.KVStore`，按 `user_id` 分 L0–L3 四层。L1 事实只从用户这句话的 delta 里抽取，带作用范围、确认次数和原话出处；
@@ -86,8 +88,9 @@ flowchart TB
 | --- | --- |
 | [`loop.py`](src/shopping_agent/loop.py) | 主循环、生命周期钩子（UserPromptSubmit / PreToolUse / PostToolUse / Stop）、并行执行、每轮收尾（路由判定、记忆、清理、压缩、快照）、消融开关 |
 | [`model.py`](src/shopping_agent/model.py) | `Model` 协议；`RulePolicy`（规则策略）；`OpenAIModel`（OpenAI 兼容 function calling） |
-| [`skills.py`](src/shopping_agent/skills.py) + [`skill_library/`](src/shopping_agent/skill_library/) | 6 个 SKILL.md 的加载、渐进加载用的 skill 列表、工具白名单；规则策略的选择条件和优先级 |
-| [`tools.py`](src/shopping_agent/tools.py) | 8 个工具 + 调用网关：PreToolUse / PostToolUse 钩子（可拦截、可改参数）、pydantic 校验、`asyncio.wait_for` 超时、只读才重试（指数退避 + 抖动）、`data` 给代码 / `content` 给模型、span 和事件；可导出 function calling schema |
+| [`skills.py`](src/shopping_agent/skills.py) + [`skill_library/`](src/shopping_agent/skill_library/) | 6 个 SKILL.md（两层）的加载、渐进加载用的 skill 列表、工具白名单、常见任务的 SOP 参考；规则策略第一步判断任务类型 |
+| [`profiling.py`](src/shopping_agent/profiling.py) | 规格单位归一化；评论按方面统计好评 / 差评，得出优点和高频痛点 |
+| [`tools.py`](src/shopping_agent/tools.py) | 13 个工具 + 调用网关：PreToolUse / PostToolUse 钩子（可拦截、可改参数）、pydantic 校验、`asyncio.wait_for` 超时、只读才重试（指数退避 + 抖动）、`data` 给代码 / `content` 给模型、span 和事件；可导出 function calling schema |
 | [`render.py`](src/shopping_agent/render.py) | 一轮结束时的路由判定（看实际调了哪些工具）、回复模板 |
 | [`state_delta.py`](src/shopping_agent/state_delta.py) | Shopping State Delta Merge：`set / unset / add / remove / reset`，三种来源，冲突以新为准 |
 | [`recovery.py`](src/shopping_agent/recovery.py) | 失败分类（`error_kind`）、工具层重试判断、`decide()`：继续 / 重规划 / 追问 / 兜底 |
@@ -227,7 +230,7 @@ python eval/run_perf.py --latency-ms 30                      # 证据聚合并�
 python -m shopping_agent.tools                               # 重新生成 docs/tools.md 的参数表
 ```
 
-消融（基础用例）：去掉证据层后端到端从 100% 掉到 60%，硬约束满足率掉到 92%；去掉结构化状态后跨轮记忆召回只剩 53%。用 asyncio 并行拉取商品详情后，在模拟 30ms 的详情服务时延下，端到端 p50 从 165ms 降到 44ms，决策结果不变。完整的表和解读见 [docs/interview_followups.md](docs/interview_followups.md)。
+消融（基础用例）：去掉证据层后端到端从 100% 掉到 57%，硬约束满足率掉到 91%；去掉结构化状态后跨轮记忆召回只剩 53%。Product Profiling 同一步并发拉详情、价格、库存，在模拟 30ms 的下游时延下，整轮 p50 从串行 524ms 降到并发 98ms，决策结果不变。完整的表和解读见 [docs/interview_followups.md](docs/interview_followups.md)。
 
 指标分层设计，每一层回答一个问题：
 

@@ -56,7 +56,8 @@ class ChatResponse(BaseModel):
     request_id: str
     thread_id: str
     turn: int
-    skill: str | None
+    skill: str | None  # 这一轮最后加载的 skill
+    skills: list[str] = Field(default_factory=list)  # 这一轮按顺序加载过的 skill
     route: str
     response: str
     products: list[ProductCard] = Field(default_factory=list)
@@ -264,6 +265,7 @@ class ShoppingAgent:
             thread_id=thread_id,
             turn=turn,
             skill=out.get("skill"),
+            skills=out.get("skills_used", []),
             route=route,
             response=out.get("response", ""),
             products=cards,

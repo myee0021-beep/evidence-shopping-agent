@@ -77,8 +77,8 @@ def attribute(trace: list[dict[str, Any]], turn: int, failures: list[str] | None
         return "exception@loop"
     if any(e["type"] in ("tool", "skill") and not e["ok"] for e in events):
         return "tool_failure"
-    if summary.get("skill") == "clarify_need":
-        return "understanding"
+    if not any(e["type"] == "tool" and e["tool"] not in ("update_shopping_state", "load_skill", "todo_write") for e in events):
+        return "understanding"  # 一个商品工具都没调：模型（或规则）判断信息不够、直接追问了
     searched = any(e["type"] == "tool" and e["tool"] == "search_products" for e in events)
     if searched and not summary.get("candidates"):
         return "retrieval"

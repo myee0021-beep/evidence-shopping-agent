@@ -67,7 +67,12 @@ def test_custom_hooks_apply_inside_the_agent():
     agent.chat(ChatRequest(user_id="u", query="500以内的蓝牙耳机"))
     assert (None, "step-1", "update_shopping_state") in calls  # 还没加载 skill
     assert ("product_discovery", "step-2", "search_products") in calls
-    assert {c[2] for c in calls if c[1] in ("step-3", "step-4")} == {"get_product_detail", "verify_evidence"}
+    # 同一步里先 load_skill 再调它的工具：白名单按调用那一刻已加载的 skill 判断
+    assert {(c[0], c[2]) for c in calls if c[1] == "step-3"} == {
+        ("product_discovery", "load_skill"),
+        ("product_profiling", "get_product_detail"), ("product_profiling", "get_price"), ("product_profiling", "get_stock"),
+    }
+    assert {c[2] for c in calls if c[1] == "step-4"} == {"load_skill", "verify_evidence"}
 
 
 # ---------- content（给模型）vs data（给代码） ----------
@@ -113,17 +118,20 @@ def test_event_stream_order_and_pairs():
     types = [e["type"] for e in events]
     assert types[0] == "agent_start" and types[-1] == "agent_end"
     assert types.index("message_end") < types.index("agent_end")
-    # 2 个会话工具 + 1 次检索 + 5 × (详情 + 校验) + show_products
-    assert types.count("tool_execution_start") == types.count("tool_execution_end") == 14
+    # 每一步：状态 + 加载 discovery | 检索 | 加载 profiling + 5 × (详情、价格、库存) | 加载 filtering + 5 × 核验
+    #        | 加载 review_insight + 3 个通过过滤的商品拉评论 | 加载 recommendation + 排序 | 展示 | 回复
+    per_step = [2, 1, 16, 6, 4, 2, 1, 0]
+    assert types.count("tool_execution_start") == types.count("tool_execution_end") == sum(per_step)
     steps = [e["step"] for e in events if e["type"] == "turn_start"]
-    assert steps == [1, 2, 3, 4, 5, 6] and types.count("turn_end") == 6  # pi：一次模型调用 + 它触发的工具 = 一个 turn
+    assert steps == list(range(1, 9)) and types.count("turn_end") == 8  # pi：一次模型调用 + 它触发的工具 = 一个 turn
+    assert [len(e.get("tool_results") or []) for e in events if e["type"] == "turn_end"] == per_step
     ends = {e["span"]: i for i, e in enumerate(events) if e["type"] == "tool_execution_end"}
     for i, e in enumerate(events):
         if e["type"] == "tool_execution_start":
             assert i < ends[e["span"]]
     assert {e["trace_id"] for e in events} == {"req-ev"}
     detail_step = next(e for e in events if e["type"] == "turn_end" and e["node"] == "step-3")
-    assert detail_step["tool_results"] == [True] * 5
+    assert detail_step["tool_results"] == [True] * 16
     assert events[-1]["response"]["products"][0]["ord"] == 1
 
 
@@ -139,7 +147,7 @@ def test_sse_endpoint_and_sdk_stream():
     assert events[0]["type"] == "agent_start" and events[-1]["type"] == "agent_end"
     assert c.thread_id == events[-1]["response"]["thread_id"]
     r = c.chat("第一个和第三个对比一下")  # 流式那一轮的状态正常保存
-    assert r.turn == 2 and r.skill == "product_compare"
+    assert r.turn == 2 and r.skill == "product_comparison"
     other = ShoppingAgentClient("http://test", user_id="mallory", http_client=http)
     with pytest.raises(ShoppingAgentError) as e:
         list(other.stream("第一个", thread_id=c.thread_id))
@@ -157,7 +165,7 @@ def test_fork_from_an_earlier_turn():
     new = info["thread_id"]
     assert agent.state("u", new)["constraints"]["category"] == "蓝牙耳机"
     r = agent.chat(ChatRequest(user_id="u", query="第一个和第三个对比一下", thread_id=new))
-    assert r.turn == 2 and r.skill == "product_compare"
+    assert r.turn == 2 and r.skill == "product_comparison"
     assert [p.id for p in r.products] == [a.products[0].id, a.products[2].id]
     assert agent.state("u", "main")["constraints"]["category"] == "手机"  # 原会话不受影响
 
@@ -194,7 +202,7 @@ def test_turn_entry_records_deltas_and_tool_calls():
     agent.chat(ChatRequest(user_id="u", query="想买个500以内的蓝牙耳机，不要小米", thread_id="t"))
     agent.chat(ChatRequest(user_id="u", query="有没有更便宜的", thread_id="t"))
     turn = agent.log("u", "t")[-1]
-    assert turn["skill"] == "budget_refine" and [d["source"] for d in turn["deltas"]] == ["user", "relative"]
+    assert turn["skills"][0] == "product_discovery" and [d["source"] for d in turn["deltas"]] == ["user", "relative"]
     tools = [t["tool"] for t in turn["tool_calls"]]
     assert tools[:4] == ["update_shopping_state", "update_shopping_state", "load_skill", "search_products"]
     assert all(t["ok"] for t in turn["tool_calls"])
@@ -208,9 +216,10 @@ def test_session_log_on_disk_and_trajectory_export(tmp_path):
     files = sorted(p.name for p in tmp_path.glob("*.jsonl"))
     assert "t.jsonl" in files and len(files) == 2
     trajs = {t["thread_id"]: t for t in to_trajectories(load_dir(tmp_path))}
-    assert [t["skill"] for t in trajs["t"]["turns"]] == ["product_discovery", "product_detail"]
+    assert [t["skills"] for t in trajs["t"]["turns"]][1] == ["product_profiling", "product_filtering", "review_insight"]
     tools = [c["tool"] for c in trajs["t"]["turns"][1]["tool_calls"]]
-    assert tools == ["update_shopping_state", "load_skill", "get_product_detail", "verify_evidence"]
+    assert tools == ["update_shopping_state", "load_skill", "get_product_detail", "get_price", "get_stock",
+                     "load_skill", "verify_evidence", "load_skill", "get_reviews"]
 
 
 def test_log_endpoint():

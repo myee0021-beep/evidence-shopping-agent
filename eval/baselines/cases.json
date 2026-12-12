@@ -17,23 +17,27 @@
     "稳定性 pass^1": 1.0
   },
   "latency_ms": {
-    "end_to_end_p50": 2.7,
-    "end_to_end_p95": 4.03,
+    "end_to_end_p50": 4.89,
+    "end_to_end_p95": 5.68,
     "per_component_p50": {
-      "model_step": 0.12,
+      "model_step": 0.14,
       "tool:update_shopping_state": 0.08,
       "tool:load_skill": 0.02,
       "tool:search_products": 0.06,
-      "tool:get_product_detail": 0.02,
+      "tool:get_product_detail": 0.04,
+      "tool:get_price": 0.02,
+      "tool:get_stock": 0.02,
       "tool:verify_evidence": 0.02,
-      "tool:show_products": 0.08,
-      "tool:compare_products": 0.06,
-      "tool:todo_write": 0.03
+      "tool:get_reviews": 0.16,
+      "tool:rank_products": 0.05,
+      "tool:show_products": 0.085,
+      "tool:compare_products": 0.08,
+      "tool:todo_write": 0.06
     }
   },
   "cost": {
-    "avg_window_tokens": 798,
-    "max_window_tokens": 1054,
+    "avg_window_tokens": 1197,
+    "max_window_tokens": 1433,
     "compactions": 0,
     "llm_usage": {}
   },

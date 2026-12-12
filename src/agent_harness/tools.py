@@ -65,6 +65,8 @@ def require_session() -> dict[str, Any]:
 def skill_allowlist_hook(call: ToolCall) -> str | None:
     """内置门控：当前 skill 没声明的工具不能调。白名单由主循环每一步放进 contextvars。"""
     allowed = tracing.allowed_tools_var.get()
+    if callable(allowed):  # 主循环放的是函数：按调用那一刻已加载的 skill 算（同一步里先 load_skill 再调它的工具）
+        allowed = allowed()
     if allowed is not None and call.name not in allowed:
         return f"tool {call.name} is not declared by skill {call.skill}"
     return None
@@ -214,7 +216,9 @@ async def acall_tool(name: str, args: dict[str, Any], ctx: Any) -> dict[str, Any
                 parsed = t.args_model(**args)
             except ValidationError as e:  # 参数错误重试也没用，直接返回
                 result = {"ok": False, "error": f"invalid args: {e.errors()[0]['msg']}", "error_kind": ToolErrorKind.INVALID_ARGS}
-        call = ToolCall(name, args, tracing.skill_var.get(), tracing.node_var.get(), t.idempotent if t else True)
+        sess = tracing.session_var.get()
+        skill = sess.get("skill") if sess is not None else tracing.skill_var.get()
+        call = ToolCall(name, args, skill, tracing.node_var.get(), t.idempotent if t else True)
         if parsed is not None:
             for hook in ctx.hooks.before:
                 try:
@@ -272,7 +276,7 @@ async def acall_tool(name: str, args: dict[str, Any], ctx: Any) -> dict[str, Any
     result["latency_ms"] = round((time.perf_counter() - start) * 1000, 2)
     result["attempts"] = attempts
     result["event"] = {
-        **tracing.current(), "type": "tool", "tool": name, "args": args, "ok": result["ok"],
+        **tracing.current(), "skill": call.skill, "type": "tool", "tool": name, "args": args, "ok": result["ok"],
         "error": result.get("error"), "error_kind": result.get("error_kind"), "attempts": attempts,
         "latency_ms": result["latency_ms"], "span": span, "parent_span": parent,
     }

@@ -1,41 +1,2794 @@
 [
-  {"id": "E01", "title": "Redmi Buds 6 Pro", "category": "蓝牙耳机", "brand": "小米", "price": 349, "detail_price": null, "stock": 120, "rating": 4.6, "sales": 52000, "seller": "小米官方旗舰店", "seller_rating": 4.9, "features": ["降噪", "长续航"], "updated_at": "2026-09-25"},
-  {"id": "E02", "title": "Xiaomi Buds 5", "category": "蓝牙耳机", "brand": "小米", "price": 599, "detail_price": null, "stock": 80, "rating": 4.5, "sales": 21000, "seller": "小米官方旗舰店", "seller_rating": 4.9, "features": ["降噪"], "updated_at": "2026-09-20"},
-  {"id": "E03", "title": "华为 FreeBuds 6i", "category": "蓝牙耳机", "brand": "华为", "price": 499, "detail_price": null, "stock": 200, "rating": 4.7, "sales": 68000, "seller": "华为官方旗舰店", "seller_rating": 4.9, "features": ["降噪", "长续航"], "updated_at": "2026-09-28"},
-  {"id": "E04", "title": "华为 FreeBuds SE 3", "category": "蓝牙耳机", "brand": "华为", "price": 199, "detail_price": null, "stock": 300, "rating": 4.4, "sales": 90000, "seller": "华为官方旗舰店", "seller_rating": 4.9, "features": ["长续航"], "updated_at": "2026-09-26"},
-  {"id": "E05", "title": "索尼 WF-1000XM5", "category": "蓝牙耳机", "brand": "索尼", "price": 1399, "detail_price": null, "stock": 40, "rating": 4.8, "sales": 15000, "seller": "索尼官方旗舰店", "seller_rating": 4.8, "features": ["降噪"], "updated_at": "2026-09-27"},
-  {"id": "E06", "title": "索尼 WF-C510", "category": "蓝牙耳机", "brand": "索尼", "price": 449, "detail_price": null, "stock": 60, "rating": 4.5, "sales": 18000, "seller": "索尼官方旗舰店", "seller_rating": 4.8, "features": ["轻量"], "updated_at": "2026-09-22"},
-  {"id": "E07", "title": "漫步者 NeoBuds Pro 2", "category": "蓝牙耳机", "brand": "漫步者", "price": 699, "detail_price": null, "stock": 75, "rating": 4.6, "sales": 12000, "seller": "漫步者官方旗舰店", "seller_rating": 4.7, "features": ["降噪"], "updated_at": "2026-09-24"},
-  {"id": "E08", "title": "漫步者 Lolli Pods", "category": "蓝牙耳机", "brand": "漫步者", "price": 229, "detail_price": null, "stock": 150, "rating": 4.3, "sales": 40000, "seller": "漫步者官方旗舰店", "seller_rating": 4.7, "features": ["轻量"], "updated_at": "2026-09-21"},
-  {"id": "E09", "title": "AirPods Pro 2", "category": "蓝牙耳机", "brand": "苹果", "price": 1699, "detail_price": null, "stock": 90, "rating": 4.9, "sales": 88000, "seller": "Apple 官方旗舰店", "seller_rating": 5.0, "features": ["降噪", "防水"], "updated_at": "2026-09-29"},
-  {"id": "E10", "title": "AirPods 4", "category": "蓝牙耳机", "brand": "苹果", "price": 999, "detail_price": null, "stock": 110, "rating": 4.7, "sales": 46000, "seller": "Apple 官方旗舰店", "seller_rating": 5.0, "features": ["轻量"], "updated_at": "2026-09-29"},
-  {"id": "E11", "title": "倍思 Bowie MA10", "category": "蓝牙耳机", "brand": "倍思", "price": 259, "detail_price": null, "stock": 85, "rating": 4.4, "sales": 26000, "seller": "倍思数码专营店", "seller_rating": 4.6, "features": ["防水", "长续航"], "updated_at": "2026-09-18"},
-  {"id": "E12", "title": "漫步者 X5 Pro", "category": "蓝牙耳机", "brand": "漫步者", "price": 489, "detail_price": 529, "stock": 50, "rating": 4.5, "sales": 9000, "seller": "漫步者数码专营店", "seller_rating": 4.5, "features": ["降噪"], "updated_at": "2026-09-23"},
-  {"id": "E13", "title": "索尼 WF-C700N", "category": "蓝牙耳机", "brand": "索尼", "price": 459, "detail_price": null, "stock": 0, "rating": 4.6, "sales": 11000, "seller": "索尼官方旗舰店", "seller_rating": 4.8, "features": ["降噪", "轻量"], "updated_at": "2026-09-25"},
-  {"id": "E14", "title": "倍思 W05", "category": "蓝牙耳机", "brand": "倍思", "price": 159, "detail_price": null, "stock": 200, "rating": 4.2, "sales": 33000, "seller": "倍思数码专营店", "seller_rating": 4.6, "features": ["长续航"], "updated_at": "2026-07-01"},
-  {"id": "P01", "title": "Xiaomi 15", "category": "手机", "brand": "小米", "price": 3999, "detail_price": null, "stock": 70, "rating": 4.7, "sales": 30000, "seller": "小米官方旗舰店", "seller_rating": 4.9, "features": ["5G", "无线充电"], "updated_at": "2026-09-27"},
-  {"id": "P02", "title": "Redmi K80", "category": "手机", "brand": "小米", "price": 2499, "detail_price": null, "stock": 150, "rating": 4.6, "sales": 64000, "seller": "小米官方旗舰店", "seller_rating": 4.9, "features": ["5G", "长续航"], "updated_at": "2026-09-27"},
-  {"id": "P03", "title": "华为 Mate 70", "category": "手机", "brand": "华为", "price": 5499, "detail_price": null, "stock": 30, "rating": 4.8, "sales": 25000, "seller": "华为官方旗舰店", "seller_rating": 4.9, "features": ["5G", "无线充电"], "updated_at": "2026-09-28"},
-  {"id": "P04", "title": "华为 nova 13", "category": "手机", "brand": "华为", "price": 2699, "detail_price": null, "stock": 95, "rating": 4.6, "sales": 37000, "seller": "华为官方旗舰店", "seller_rating": 4.9, "features": ["5G"], "updated_at": "2026-09-26"},
-  {"id": "P05", "title": "iPhone 16", "category": "手机", "brand": "苹果", "price": 5999, "detail_price": null, "stock": 60, "rating": 4.8, "sales": 72000, "seller": "Apple 官方旗舰店", "seller_rating": 5.0, "features": ["5G", "无线充电"], "updated_at": "2026-09-29"},
-  {"id": "P06", "title": "iPhone 16e", "category": "手机", "brand": "苹果", "price": 4499, "detail_price": null, "stock": 80, "rating": 4.6, "sales": 28000, "seller": "Apple 官方旗舰店", "seller_rating": 5.0, "features": ["5G"], "updated_at": "2026-09-29"},
-  {"id": "P07", "title": "OPPO Reno13", "category": "手机", "brand": "OPPO", "price": 2699, "detail_price": null, "stock": 100, "rating": 4.5, "sales": 31000, "seller": "OPPO 官方旗舰店", "seller_rating": 4.8, "features": ["5G", "防水"], "updated_at": "2026-09-25"},
-  {"id": "P08", "title": "iQOO Neo10", "category": "手机", "brand": "vivo", "price": 2399, "detail_price": null, "stock": 120, "rating": 4.6, "sales": 45000, "seller": "iQOO 官方旗舰店", "seller_rating": 4.8, "features": ["5G", "长续航"], "updated_at": "2026-09-24"},
-  {"id": "P09", "title": "一加 Ace 5", "category": "手机", "brand": "一加", "price": 2299, "detail_price": null, "stock": 85, "rating": 4.6, "sales": 39000, "seller": "一加官方旗舰店", "seller_rating": 4.8, "features": ["5G", "长续航"], "updated_at": "2026-09-23"},
-  {"id": "P10", "title": "Redmi Note 14", "category": "手机", "brand": "小米", "price": 1199, "detail_price": null, "stock": 300, "rating": 4.4, "sales": 120000, "seller": "小米官方旗舰店", "seller_rating": 4.9, "features": ["5G", "长续航"], "updated_at": "2026-09-27"},
-  {"id": "S01", "title": "耐克 Pegasus 41", "category": "跑鞋", "brand": "耐克", "price": 899, "detail_price": null, "stock": 60, "rating": 4.7, "sales": 41000, "seller": "Nike 官方旗舰店", "seller_rating": 4.9, "features": ["缓震"], "updated_at": "2026-09-26"},
-  {"id": "S02", "title": "耐克 Vomero 18", "category": "跑鞋", "brand": "耐克", "price": 1099, "detail_price": null, "stock": 40, "rating": 4.7, "sales": 12000, "seller": "Nike 官方旗舰店", "seller_rating": 4.9, "features": ["缓震"], "updated_at": "2026-09-26"},
-  {"id": "S03", "title": "阿迪达斯 Adizero SL2", "category": "跑鞋", "brand": "阿迪达斯", "price": 699, "detail_price": null, "stock": 70, "rating": 4.6, "sales": 23000, "seller": "adidas 官方旗舰店", "seller_rating": 4.8, "features": ["轻量"], "updated_at": "2026-09-25"},
-  {"id": "S04", "title": "阿迪达斯 Ultraboost 5", "category": "跑鞋", "brand": "阿迪达斯", "price": 1299, "detail_price": null, "stock": 35, "rating": 4.6, "sales": 16000, "seller": "adidas 官方旗舰店", "seller_rating": 4.8, "features": ["缓震"], "updated_at": "2026-09-25"},
-  {"id": "S05", "title": "李宁 赤兔 7 Pro", "category": "跑鞋", "brand": "李宁", "price": 499, "detail_price": null, "stock": 140, "rating": 4.7, "sales": 58000, "seller": "李宁官方旗舰店", "seller_rating": 4.8, "features": ["轻量"], "updated_at": "2026-09-27"},
-  {"id": "S06", "title": "李宁 飞电 4 Challenger", "category": "跑鞋", "brand": "李宁", "price": 899, "detail_price": null, "stock": 50, "rating": 4.8, "sales": 22000, "seller": "李宁官方旗舰店", "seller_rating": 4.8, "features": ["轻量", "缓震"], "updated_at": "2026-09-27"},
-  {"id": "S07", "title": "安踏 C202 5", "category": "跑鞋", "brand": "安踏", "price": 599, "detail_price": null, "stock": 90, "rating": 4.6, "sales": 34000, "seller": "安踏官方旗舰店", "seller_rating": 4.7, "features": ["缓震"], "updated_at": "2026-09-24"},
-  {"id": "S08", "title": "安踏 马赫 4", "category": "跑鞋", "brand": "安踏", "price": 449, "detail_price": null, "stock": 160, "rating": 4.5, "sales": 47000, "seller": "安踏官方旗舰店", "seller_rating": 4.7, "features": ["轻量"], "updated_at": "2026-09-24"},
-  {"id": "K01", "title": "罗技 G515 TKL", "category": "机械键盘", "brand": "罗技", "price": 799, "detail_price": null, "stock": 45, "rating": 4.6, "sales": 9000, "seller": "罗技官方旗舰店", "seller_rating": 4.8, "features": ["轻量"], "updated_at": "2026-09-22"},
-  {"id": "K02", "title": "罗技 G610", "category": "机械键盘", "brand": "罗技", "price": 599, "detail_price": null, "stock": 55, "rating": 4.5, "sales": 14000, "seller": "罗技官方旗舰店", "seller_rating": 4.8, "features": [], "updated_at": "2026-09-22"},
-  {"id": "K03", "title": "樱桃 MX 2.0S", "category": "机械键盘", "brand": "樱桃", "price": 499, "detail_price": null, "stock": 70, "rating": 4.6, "sales": 17000, "seller": "CHERRY 官方旗舰店", "seller_rating": 4.8, "features": [], "updated_at": "2026-09-21"},
-  {"id": "K04", "title": "达尔优 A87 Pro", "category": "机械键盘", "brand": "达尔优", "price": 299, "detail_price": null, "stock": 130, "rating": 4.5, "sales": 26000, "seller": "达尔优官方旗舰店", "seller_rating": 4.7, "features": ["热插拔"], "updated_at": "2026-09-20"},
-  {"id": "K05", "title": "阿米洛 VA87M", "category": "机械键盘", "brand": "阿米洛", "price": 869, "detail_price": null, "stock": 25, "rating": 4.7, "sales": 5000, "seller": "阿米洛官方旗舰店", "seller_rating": null, "features": [], "updated_at": "2026-09-19"},
-  {"id": "K06", "title": "达尔优 EK75", "category": "机械键盘", "brand": "达尔优", "price": 259, "detail_price": null, "stock": 110, "rating": 4.4, "sales": 21000, "seller": "达尔优官方旗舰店", "seller_rating": 4.7, "features": ["热插拔"], "updated_at": "2026-09-20"},
-  {"id": "K07", "title": "樱桃 KC200 MX", "category": "机械键盘", "brand": "樱桃", "price": 329, "detail_price": null, "stock": 95, "rating": 4.5, "sales": 15000, "seller": "CHERRY 官方旗舰店", "seller_rating": 4.8, "features": [], "updated_at": "2026-09-21"}
+  {
+    "id": "E01",
+    "title": "Redmi Buds 6 Pro",
+    "category": "蓝牙耳机",
+    "brand": "小米",
+    "price": 349,
+    "detail_price": null,
+    "stock": 120,
+    "rating": 4.6,
+    "sales": 52000,
+    "seller": "小米官方旗舰店",
+    "seller_rating": 4.9,
+    "features": [
+      "降噪",
+      "长续航"
+    ],
+    "updated_at": "2026-09-25",
+    "specs": {
+      "单耳重量": "6.4g",
+      "续航": "1680分钟"
+    },
+    "reviews": [
+      {
+        "id": "E01-r1",
+        "rating": 5,
+        "text": "买来送人的，佩戴舒服，续航不错。",
+        "date": "2026-09-19"
+      },
+      {
+        "id": "E01-r2",
+        "rating": 5,
+        "text": "对比了好几款，佩戴舒服，降噪效果很好，地铁里基本听不到。",
+        "date": "2026-07-23"
+      },
+      {
+        "id": "E01-r3",
+        "rating": 5,
+        "text": "第二次买了，连接稳定，佩戴舒服。",
+        "date": "2026-09-10"
+      },
+      {
+        "id": "E01-r4",
+        "rating": 5,
+        "text": "降噪挺强的，续航不错。",
+        "date": "2026-06-28"
+      },
+      {
+        "id": "E01-r5",
+        "rating": 5,
+        "text": "买来送人的，连接很稳，开盖就连，音质不错。",
+        "date": "2026-07-07"
+      },
+      {
+        "id": "E01-r6",
+        "rating": 5,
+        "text": "买来送人的，音质不错，戴着很舒服，跑步也不掉。",
+        "date": "2026-08-17"
+      },
+      {
+        "id": "E01-r7",
+        "rating": 5,
+        "text": "用了两周，戴着很舒服，跑步也不掉，续航不错。",
+        "date": "2026-09-09"
+      },
+      {
+        "id": "E01-r8",
+        "rating": 5,
+        "text": "用了两周，音质不错，续航很长，一周充一次。",
+        "date": "2026-07-11"
+      }
+    ]
+  },
+  {
+    "id": "E02",
+    "title": "Xiaomi Buds 5",
+    "category": "蓝牙耳机",
+    "brand": "小米",
+    "price": 599,
+    "detail_price": null,
+    "stock": 80,
+    "rating": 4.5,
+    "sales": 21000,
+    "seller": "小米官方旗舰店",
+    "seller_rating": 4.9,
+    "features": [
+      "降噪"
+    ],
+    "updated_at": "2026-09-20",
+    "specs": {
+      "单耳重量": "5.0g",
+      "续航": "6h"
+    },
+    "reviews": [
+      {
+        "id": "E02-r1",
+        "rating": 5,
+        "text": "用了两周，续航很长，一周充一次，音质清楚，低音也足。",
+        "date": "2026-08-22"
+      },
+      {
+        "id": "E02-r2",
+        "rating": 5,
+        "text": "佩戴舒服，续航不错。",
+        "date": "2026-06-26"
+      },
+      {
+        "id": "E02-r3",
+        "rating": 5,
+        "text": "买来送人的，连接稳定，佩戴舒服。",
+        "date": "2026-09-12"
+      },
+      {
+        "id": "E02-r4",
+        "rating": 4,
+        "text": "买来送人的，音质不错，经常断连，很烦。",
+        "date": "2026-09-04"
+      },
+      {
+        "id": "E02-r5",
+        "rating": 5,
+        "text": "戴着很舒服，跑步也不掉，续航很长，一周充一次。",
+        "date": "2026-09-10"
+      },
+      {
+        "id": "E02-r6",
+        "rating": 5,
+        "text": "买来送人的，音质清楚，低音也足，连接很稳，开盖就连。",
+        "date": "2026-08-13"
+      },
+      {
+        "id": "E02-r7",
+        "rating": 5,
+        "text": "对比了好几款，降噪挺强的，音质清楚，低音也足。",
+        "date": "2026-09-01"
+      },
+      {
+        "id": "E02-r8",
+        "rating": 5,
+        "text": "对比了好几款，音质不错，连接稳定。",
+        "date": "2026-09-04"
+      }
+    ]
+  },
+  {
+    "id": "E03",
+    "title": "华为 FreeBuds 6i",
+    "category": "蓝牙耳机",
+    "brand": "华为",
+    "price": 499,
+    "detail_price": null,
+    "stock": 200,
+    "rating": 4.7,
+    "sales": 68000,
+    "seller": "华为官方旗舰店",
+    "seller_rating": 4.9,
+    "features": [
+      "降噪",
+      "长续航"
+    ],
+    "updated_at": "2026-09-28",
+    "specs": {
+      "单耳重量": "6.0g",
+      "续航": "36小时"
+    },
+    "reviews": [
+      {
+        "id": "E03-r1",
+        "rating": 5,
+        "text": "对比了好几款，音质不错，续航不错。",
+        "date": "2026-07-18"
+      },
+      {
+        "id": "E03-r2",
+        "rating": 5,
+        "text": "佩戴舒服，连接很稳，开盖就连。",
+        "date": "2026-08-17"
+      },
+      {
+        "id": "E03-r3",
+        "rating": 5,
+        "text": "戴着很舒服，跑步也不掉，音质不错。",
+        "date": "2026-07-22"
+      },
+      {
+        "id": "E03-r4",
+        "rating": 4,
+        "text": "连接很稳，开盖就连，高音有点刺。",
+        "date": "2026-07-29"
+      },
+      {
+        "id": "E03-r5",
+        "rating": 5,
+        "text": "用了两周，降噪效果很好，地铁里基本听不到，音质不错。",
+        "date": "2026-07-28"
+      },
+      {
+        "id": "E03-r6",
+        "rating": 4,
+        "text": "连接很稳，开盖就连，降噪一般，地铁里还是吵。",
+        "date": "2026-07-04"
+      },
+      {
+        "id": "E03-r7",
+        "rating": 5,
+        "text": "用了两周，连接很稳，开盖就连，降噪挺强的。",
+        "date": "2026-07-10"
+      },
+      {
+        "id": "E03-r8",
+        "rating": 4,
+        "text": "第二次买了，连接很稳，开盖就连，音质一般，有点闷。",
+        "date": "2026-07-05"
+      }
+    ]
+  },
+  {
+    "id": "E04",
+    "title": "华为 FreeBuds SE 3",
+    "category": "蓝牙耳机",
+    "brand": "华为",
+    "price": 199,
+    "detail_price": null,
+    "stock": 300,
+    "rating": 4.4,
+    "sales": 90000,
+    "seller": "华为官方旗舰店",
+    "seller_rating": 4.9,
+    "features": [
+      "长续航"
+    ],
+    "updated_at": "2026-09-26",
+    "specs": {
+      "单耳重量": "6.4g",
+      "续航": "2160分钟"
+    },
+    "reviews": [
+      {
+        "id": "E04-r1",
+        "rating": 5,
+        "text": "对比了好几款，连接稳定，续航很长，一周充一次。",
+        "date": "2026-08-25"
+      },
+      {
+        "id": "E04-r2",
+        "rating": 5,
+        "text": "对比了好几款，续航不错，连接很稳，开盖就连。",
+        "date": "2026-08-31"
+      },
+      {
+        "id": "E04-r3",
+        "rating": 5,
+        "text": "第二次买了，续航不错，音质不错。",
+        "date": "2026-09-06"
+      },
+      {
+        "id": "E04-r4",
+        "rating": 5,
+        "text": "连接稳定，音质不错。",
+        "date": "2026-08-06"
+      },
+      {
+        "id": "E04-r5",
+        "rating": 5,
+        "text": "买来送人的，连接很稳，开盖就连，续航很长，一周充一次。",
+        "date": "2026-08-11"
+      },
+      {
+        "id": "E04-r6",
+        "rating": 4,
+        "text": "对比了好几款，戴着很舒服，跑步也不掉，续航一般，半天就要充。",
+        "date": "2026-08-12"
+      },
+      {
+        "id": "E04-r7",
+        "rating": 4,
+        "text": "第二次买了，佩戴舒服，音质一般，有点闷。",
+        "date": "2026-06-29"
+      },
+      {
+        "id": "E04-r8",
+        "rating": 4,
+        "text": "对比了好几款，续航有点短，戴着很舒服，跑步也不掉。",
+        "date": "2026-07-14"
+      }
+    ]
+  },
+  {
+    "id": "E05",
+    "title": "索尼 WF-1000XM5",
+    "category": "蓝牙耳机",
+    "brand": "索尼",
+    "price": 1399,
+    "detail_price": null,
+    "stock": 40,
+    "rating": 4.8,
+    "sales": 15000,
+    "seller": "索尼官方旗舰店",
+    "seller_rating": 4.8,
+    "features": [
+      "降噪"
+    ],
+    "updated_at": "2026-09-27",
+    "specs": {
+      "单耳重量": "5.1g",
+      "续航": "6小时"
+    },
+    "reviews": [
+      {
+        "id": "E05-r1",
+        "rating": 4,
+        "text": "用了两周，佩戴舒服，续航一般，半天就要充。",
+        "date": "2026-07-06"
+      },
+      {
+        "id": "E05-r2",
+        "rating": 5,
+        "text": "用了两周，戴着很舒服，跑步也不掉，连接很稳，开盖就连。",
+        "date": "2026-08-30"
+      },
+      {
+        "id": "E05-r3",
+        "rating": 5,
+        "text": "第二次买了，戴着很舒服，跑步也不掉，降噪效果很好，地铁里基本听不到。",
+        "date": "2026-08-31"
+      },
+      {
+        "id": "E05-r4",
+        "rating": 5,
+        "text": "买来送人的，续航不错，佩戴舒服。",
+        "date": "2026-07-12"
+      },
+      {
+        "id": "E05-r5",
+        "rating": 5,
+        "text": "对比了好几款，佩戴舒服，音质清楚，低音也足。",
+        "date": "2026-09-17"
+      },
+      {
+        "id": "E05-r6",
+        "rating": 5,
+        "text": "第二次买了，音质不错，连接稳定。",
+        "date": "2026-08-30"
+      },
+      {
+        "id": "E05-r7",
+        "rating": 5,
+        "text": "第二次买了，音质清楚，低音也足，降噪挺强的。",
+        "date": "2026-08-09"
+      },
+      {
+        "id": "E05-r8",
+        "rating": 5,
+        "text": "买来送人的，降噪效果很好，地铁里基本听不到，戴着很舒服，跑步也不掉。",
+        "date": "2026-07-15"
+      }
+    ]
+  },
+  {
+    "id": "E06",
+    "title": "索尼 WF-C510",
+    "category": "蓝牙耳机",
+    "brand": "索尼",
+    "price": 449,
+    "detail_price": null,
+    "stock": 60,
+    "rating": 4.5,
+    "sales": 18000,
+    "seller": "索尼官方旗舰店",
+    "seller_rating": 4.8,
+    "features": [
+      "轻量"
+    ],
+    "updated_at": "2026-09-22",
+    "specs": {
+      "单耳重量": "4.4g",
+      "续航": "8h"
+    },
+    "reviews": [
+      {
+        "id": "E06-r1",
+        "rating": 5,
+        "text": "第二次买了，连接很稳，开盖就连，音质清楚，低音也足。",
+        "date": "2026-08-03"
+      },
+      {
+        "id": "E06-r2",
+        "rating": 5,
+        "text": "连接稳定，佩戴舒服。",
+        "date": "2026-09-12"
+      },
+      {
+        "id": "E06-r3",
+        "rating": 4,
+        "text": "续航很长，一周充一次，偶尔断连。",
+        "date": "2026-08-04"
+      },
+      {
+        "id": "E06-r4",
+        "rating": 5,
+        "text": "第二次买了，佩戴舒服，音质不错。",
+        "date": "2026-09-07"
+      },
+      {
+        "id": "E06-r5",
+        "rating": 5,
+        "text": "续航很长，一周充一次，音质清楚，低音也足。",
+        "date": "2026-06-29"
+      },
+      {
+        "id": "E06-r6",
+        "rating": 5,
+        "text": "续航很长，一周充一次，连接稳定。",
+        "date": "2026-09-11"
+      },
+      {
+        "id": "E06-r7",
+        "rating": 5,
+        "text": "戴着很舒服，跑步也不掉，续航很长，一周充一次。",
+        "date": "2026-08-09"
+      },
+      {
+        "id": "E06-r8",
+        "rating": 5,
+        "text": "对比了好几款，连接稳定，续航很长，一周充一次。",
+        "date": "2026-09-11"
+      }
+    ]
+  },
+  {
+    "id": "E07",
+    "title": "漫步者 NeoBuds Pro 2",
+    "category": "蓝牙耳机",
+    "brand": "漫步者",
+    "price": 699,
+    "detail_price": null,
+    "stock": 75,
+    "rating": 4.6,
+    "sales": 12000,
+    "seller": "漫步者官方旗舰店",
+    "seller_rating": 4.7,
+    "features": [
+      "降噪"
+    ],
+    "updated_at": "2026-09-24",
+    "specs": {
+      "单耳重量": "5.6g",
+      "续航": "6h"
+    },
+    "reviews": [
+      {
+        "id": "E07-r1",
+        "rating": 4,
+        "text": "用了两周，降噪挺强的，戴久了耳朵疼。",
+        "date": "2026-08-27"
+      },
+      {
+        "id": "E07-r2",
+        "rating": 5,
+        "text": "对比了好几款，降噪效果很好，地铁里基本听不到，佩戴舒服。",
+        "date": "2026-09-07"
+      },
+      {
+        "id": "E07-r3",
+        "rating": 5,
+        "text": "第二次买了，续航不错，连接很稳，开盖就连。",
+        "date": "2026-07-31"
+      },
+      {
+        "id": "E07-r4",
+        "rating": 5,
+        "text": "买来送人的，续航很长，一周充一次，降噪效果很好，地铁里基本听不到。",
+        "date": "2026-07-01"
+      },
+      {
+        "id": "E07-r5",
+        "rating": 5,
+        "text": "用了两周，续航不错，降噪效果很好，地铁里基本听不到。",
+        "date": "2026-07-28"
+      },
+      {
+        "id": "E07-r6",
+        "rating": 5,
+        "text": "佩戴舒服，音质不错。",
+        "date": "2026-08-07"
+      },
+      {
+        "id": "E07-r7",
+        "rating": 5,
+        "text": "第二次买了，连接稳定，佩戴舒服。",
+        "date": "2026-08-22"
+      },
+      {
+        "id": "E07-r8",
+        "rating": 4,
+        "text": "买来送人的，连接很稳，开盖就连，降噪不太行。",
+        "date": "2026-09-18"
+      }
+    ]
+  },
+  {
+    "id": "E08",
+    "title": "漫步者 Lolli Pods",
+    "category": "蓝牙耳机",
+    "brand": "漫步者",
+    "price": 229,
+    "detail_price": null,
+    "stock": 150,
+    "rating": 4.3,
+    "sales": 40000,
+    "seller": "漫步者官方旗舰店",
+    "seller_rating": 4.7,
+    "features": [
+      "轻量"
+    ],
+    "updated_at": "2026-09-21",
+    "specs": {
+      "单耳重量": "4.5g",
+      "续航": "480分钟"
+    },
+    "reviews": [
+      {
+        "id": "E08-r1",
+        "rating": 4,
+        "text": "买来送人的，戴着很舒服，跑步也不掉，经常断连，很烦。",
+        "date": "2026-07-01"
+      },
+      {
+        "id": "E08-r2",
+        "rating": 4,
+        "text": "买来送人的，经常断连，很烦，戴着很舒服，跑步也不掉。",
+        "date": "2026-08-19"
+      },
+      {
+        "id": "E08-r3",
+        "rating": 4,
+        "text": "偶尔断连，续航不错。",
+        "date": "2026-08-24"
+      },
+      {
+        "id": "E08-r4",
+        "rating": 2,
+        "text": "用了两周，佩戴不太稳，音质一般，有点闷。",
+        "date": "2026-09-20"
+      },
+      {
+        "id": "E08-r5",
+        "rating": 4,
+        "text": "戴着很舒服，跑步也不掉，偶尔断连。",
+        "date": "2026-06-25"
+      },
+      {
+        "id": "E08-r6",
+        "rating": 4,
+        "text": "用了两周，音质清楚，低音也足，佩戴不太稳。",
+        "date": "2026-08-23"
+      },
+      {
+        "id": "E08-r7",
+        "rating": 4,
+        "text": "买来送人的，经常断连，很烦，续航很长，一周充一次。",
+        "date": "2026-07-23"
+      },
+      {
+        "id": "E08-r8",
+        "rating": 4,
+        "text": "买来送人的，偶尔断连，佩戴舒服。",
+        "date": "2026-08-26"
+      }
+    ]
+  },
+  {
+    "id": "E09",
+    "title": "AirPods Pro 2",
+    "category": "蓝牙耳机",
+    "brand": "苹果",
+    "price": 1699,
+    "detail_price": null,
+    "stock": 90,
+    "rating": 4.9,
+    "sales": 88000,
+    "seller": "Apple 官方旗舰店",
+    "seller_rating": 5.0,
+    "features": [
+      "降噪",
+      "防水"
+    ],
+    "updated_at": "2026-09-29",
+    "specs": {
+      "单耳重量": "6.5g",
+      "续航": "480分钟"
+    },
+    "reviews": [
+      {
+        "id": "E09-r1",
+        "rating": 5,
+        "text": "对比了好几款，续航很长，一周充一次，降噪挺强的。",
+        "date": "2026-09-20"
+      },
+      {
+        "id": "E09-r2",
+        "rating": 5,
+        "text": "对比了好几款，连接很稳，开盖就连，续航很长，一周充一次。",
+        "date": "2026-07-22"
+      },
+      {
+        "id": "E09-r3",
+        "rating": 5,
+        "text": "第二次买了，降噪挺强的，续航很长，一周充一次。",
+        "date": "2026-09-02"
+      },
+      {
+        "id": "E09-r4",
+        "rating": 5,
+        "text": "对比了好几款，佩戴舒服，连接稳定。",
+        "date": "2026-07-25"
+      },
+      {
+        "id": "E09-r5",
+        "rating": 5,
+        "text": "第二次买了，降噪挺强的，连接很稳，开盖就连。",
+        "date": "2026-07-09"
+      },
+      {
+        "id": "E09-r6",
+        "rating": 5,
+        "text": "用了两周，降噪挺强的，音质不错。",
+        "date": "2026-09-08"
+      },
+      {
+        "id": "E09-r7",
+        "rating": 5,
+        "text": "第二次买了，音质不错，戴着很舒服，跑步也不掉。",
+        "date": "2026-09-09"
+      },
+      {
+        "id": "E09-r8",
+        "rating": 5,
+        "text": "对比了好几款，连接很稳，开盖就连，续航很长，一周充一次。",
+        "date": "2026-07-08"
+      }
+    ]
+  },
+  {
+    "id": "E10",
+    "title": "AirPods 4",
+    "category": "蓝牙耳机",
+    "brand": "苹果",
+    "price": 999,
+    "detail_price": null,
+    "stock": 110,
+    "rating": 4.7,
+    "sales": 46000,
+    "seller": "Apple 官方旗舰店",
+    "seller_rating": 5.0,
+    "features": [
+      "轻量"
+    ],
+    "updated_at": "2026-09-29",
+    "specs": {
+      "单耳重量": "4.0g",
+      "续航": "420分钟"
+    },
+    "reviews": [
+      {
+        "id": "E10-r1",
+        "rating": 5,
+        "text": "买来送人的，连接稳定，佩戴舒服。",
+        "date": "2026-07-02"
+      },
+      {
+        "id": "E10-r2",
+        "rating": 5,
+        "text": "对比了好几款，音质不错，连接稳定。",
+        "date": "2026-07-23"
+      },
+      {
+        "id": "E10-r3",
+        "rating": 5,
+        "text": "续航很长，一周充一次，连接很稳，开盖就连。",
+        "date": "2026-07-26"
+      },
+      {
+        "id": "E10-r4",
+        "rating": 5,
+        "text": "对比了好几款，续航不错，连接稳定。",
+        "date": "2026-07-03"
+      },
+      {
+        "id": "E10-r5",
+        "rating": 5,
+        "text": "用了两周，连接稳定，音质清楚，低音也足。",
+        "date": "2026-09-19"
+      },
+      {
+        "id": "E10-r6",
+        "rating": 5,
+        "text": "用了两周，续航不错，连接稳定。",
+        "date": "2026-08-23"
+      },
+      {
+        "id": "E10-r7",
+        "rating": 5,
+        "text": "用了两周，音质不错，续航很长，一周充一次。",
+        "date": "2026-09-15"
+      },
+      {
+        "id": "E10-r8",
+        "rating": 5,
+        "text": "买来送人的，续航很长，一周充一次，佩戴舒服。",
+        "date": "2026-07-03"
+      }
+    ]
+  },
+  {
+    "id": "E11",
+    "title": "倍思 Bowie MA10",
+    "category": "蓝牙耳机",
+    "brand": "倍思",
+    "price": 259,
+    "detail_price": null,
+    "stock": 85,
+    "rating": 4.4,
+    "sales": 26000,
+    "seller": "倍思数码专营店",
+    "seller_rating": 4.6,
+    "features": [
+      "防水",
+      "长续航"
+    ],
+    "updated_at": "2026-09-18",
+    "specs": {
+      "单耳重量": "6.4g",
+      "续航": "36小时"
+    },
+    "reviews": [
+      {
+        "id": "E11-r1",
+        "rating": 5,
+        "text": "对比了好几款，音质清楚，低音也足，戴着很舒服，跑步也不掉。",
+        "date": "2026-08-11"
+      },
+      {
+        "id": "E11-r2",
+        "rating": 5,
+        "text": "第二次买了，音质清楚，低音也足，续航很长，一周充一次。",
+        "date": "2026-07-26"
+      },
+      {
+        "id": "E11-r3",
+        "rating": 4,
+        "text": "用了两周，偶尔断连，续航很长，一周充一次。",
+        "date": "2026-08-28"
+      },
+      {
+        "id": "E11-r4",
+        "rating": 5,
+        "text": "第二次买了，连接稳定，音质清楚，低音也足。",
+        "date": "2026-09-06"
+      },
+      {
+        "id": "E11-r5",
+        "rating": 5,
+        "text": "第二次买了，连接稳定，佩戴舒服。",
+        "date": "2026-08-10"
+      },
+      {
+        "id": "E11-r6",
+        "rating": 5,
+        "text": "用了两周，戴着很舒服，跑步也不掉，续航很长，一周充一次。",
+        "date": "2026-07-17"
+      },
+      {
+        "id": "E11-r7",
+        "rating": 5,
+        "text": "对比了好几款，续航很长，一周充一次，连接很稳，开盖就连。",
+        "date": "2026-07-20"
+      },
+      {
+        "id": "E11-r8",
+        "rating": 5,
+        "text": "第二次买了，续航很长，一周充一次，戴着很舒服，跑步也不掉。",
+        "date": "2026-08-03"
+      }
+    ]
+  },
+  {
+    "id": "E12",
+    "title": "漫步者 X5 Pro",
+    "category": "蓝牙耳机",
+    "brand": "漫步者",
+    "price": 489,
+    "detail_price": 529,
+    "stock": 50,
+    "rating": 4.5,
+    "sales": 9000,
+    "seller": "漫步者数码专营店",
+    "seller_rating": 4.5,
+    "features": [
+      "降噪"
+    ],
+    "updated_at": "2026-09-23",
+    "specs": {
+      "单耳重量": "5.2g",
+      "续航": "8h"
+    },
+    "reviews": [
+      {
+        "id": "E12-r1",
+        "rating": 5,
+        "text": "买来送人的，音质不错，连接很稳，开盖就连。",
+        "date": "2026-08-30"
+      },
+      {
+        "id": "E12-r2",
+        "rating": 5,
+        "text": "买来送人的，降噪效果很好，地铁里基本听不到，戴着很舒服，跑步也不掉。",
+        "date": "2026-08-29"
+      },
+      {
+        "id": "E12-r3",
+        "rating": 5,
+        "text": "对比了好几款，戴着很舒服，跑步也不掉，续航很长，一周充一次。",
+        "date": "2026-07-24"
+      },
+      {
+        "id": "E12-r4",
+        "rating": 5,
+        "text": "第二次买了，连接稳定，音质不错。",
+        "date": "2026-07-08"
+      },
+      {
+        "id": "E12-r5",
+        "rating": 4,
+        "text": "对比了好几款，降噪效果很好，地铁里基本听不到，续航有点短。",
+        "date": "2026-09-13"
+      },
+      {
+        "id": "E12-r6",
+        "rating": 5,
+        "text": "对比了好几款，连接稳定，音质不错。",
+        "date": "2026-08-19"
+      },
+      {
+        "id": "E12-r7",
+        "rating": 5,
+        "text": "第二次买了，连接很稳，开盖就连，续航很长，一周充一次。",
+        "date": "2026-06-29"
+      },
+      {
+        "id": "E12-r8",
+        "rating": 5,
+        "text": "第二次买了，续航不错，降噪挺强的。",
+        "date": "2026-07-31"
+      }
+    ]
+  },
+  {
+    "id": "E13",
+    "title": "索尼 WF-C700N",
+    "category": "蓝牙耳机",
+    "brand": "索尼",
+    "price": 459,
+    "detail_price": null,
+    "stock": 0,
+    "rating": 4.6,
+    "sales": 11000,
+    "seller": "索尼官方旗舰店",
+    "seller_rating": 4.8,
+    "features": [
+      "降噪",
+      "轻量"
+    ],
+    "updated_at": "2026-09-25",
+    "specs": {
+      "单耳重量": "3.9g",
+      "续航": "6h"
+    },
+    "reviews": [
+      {
+        "id": "E13-r1",
+        "rating": 5,
+        "text": "买来送人的，连接稳定，佩戴舒服。",
+        "date": "2026-09-13"
+      },
+      {
+        "id": "E13-r2",
+        "rating": 5,
+        "text": "买来送人的，戴着很舒服，跑步也不掉，降噪挺强的。",
+        "date": "2026-08-14"
+      },
+      {
+        "id": "E13-r3",
+        "rating": 5,
+        "text": "买来送人的，音质不错，戴着很舒服，跑步也不掉。",
+        "date": "2026-07-06"
+      },
+      {
+        "id": "E13-r4",
+        "rating": 5,
+        "text": "音质清楚，低音也足，佩戴舒服。",
+        "date": "2026-08-03"
+      },
+      {
+        "id": "E13-r5",
+        "rating": 5,
+        "text": "用了两周，降噪效果很好，地铁里基本听不到，连接很稳，开盖就连。",
+        "date": "2026-07-10"
+      },
+      {
+        "id": "E13-r6",
+        "rating": 4,
+        "text": "第二次买了，降噪不太行，连接稳定。",
+        "date": "2026-08-20"
+      },
+      {
+        "id": "E13-r7",
+        "rating": 5,
+        "text": "用了两周，续航很长，一周充一次，音质不错。",
+        "date": "2026-08-31"
+      },
+      {
+        "id": "E13-r8",
+        "rating": 5,
+        "text": "续航很长，一周充一次，连接稳定。",
+        "date": "2026-08-12"
+      }
+    ]
+  },
+  {
+    "id": "E14",
+    "title": "倍思 W05",
+    "category": "蓝牙耳机",
+    "brand": "倍思",
+    "price": 159,
+    "detail_price": null,
+    "stock": 200,
+    "rating": 4.2,
+    "sales": 33000,
+    "seller": "倍思数码专营店",
+    "seller_rating": 4.6,
+    "features": [
+      "长续航"
+    ],
+    "updated_at": "2026-07-01",
+    "specs": {
+      "单耳重量": "5.3g",
+      "续航": "36h"
+    },
+    "reviews": [
+      {
+        "id": "E14-r1",
+        "rating": 4,
+        "text": "买来送人的，连接很稳，开盖就连，音质一般，有点闷。",
+        "date": "2026-05-25"
+      },
+      {
+        "id": "E14-r2",
+        "rating": 2,
+        "text": "第二次买了，续航一般，半天就要充，佩戴不太稳。",
+        "date": "2026-06-19"
+      },
+      {
+        "id": "E14-r3",
+        "rating": 4,
+        "text": "第二次买了，高音有点刺，续航不错。",
+        "date": "2026-04-10"
+      },
+      {
+        "id": "E14-r4",
+        "rating": 5,
+        "text": "第二次买了，续航不错，戴着很舒服，跑步也不掉。",
+        "date": "2026-05-22"
+      },
+      {
+        "id": "E14-r5",
+        "rating": 2,
+        "text": "第二次买了，音质一般，有点闷，偶尔断连。",
+        "date": "2026-05-10"
+      },
+      {
+        "id": "E14-r6",
+        "rating": 4,
+        "text": "用了两周，戴久了耳朵疼，续航很长，一周充一次。",
+        "date": "2026-06-29"
+      },
+      {
+        "id": "E14-r7",
+        "rating": 4,
+        "text": "对比了好几款，续航很长，一周充一次，高音有点刺。",
+        "date": "2026-06-09"
+      },
+      {
+        "id": "E14-r8",
+        "rating": 4,
+        "text": "买来送人的，音质一般，有点闷，连接很稳，开盖就连。",
+        "date": "2026-05-14"
+      }
+    ]
+  },
+  {
+    "id": "P01",
+    "title": "Xiaomi 15",
+    "category": "手机",
+    "brand": "小米",
+    "price": 3999,
+    "detail_price": null,
+    "stock": 70,
+    "rating": 4.7,
+    "sales": 30000,
+    "seller": "小米官方旗舰店",
+    "seller_rating": 4.9,
+    "features": [
+      "5G",
+      "无线充电"
+    ],
+    "updated_at": "2026-09-27",
+    "specs": {
+      "重量": "203g",
+      "屏幕": "6.1英寸",
+      "电池": "4000mAh"
+    },
+    "reviews": [
+      {
+        "id": "P01-r1",
+        "rating": 4,
+        "text": "用了两周，玩一会儿就发热，手感很好，不重。",
+        "date": "2026-08-27"
+      },
+      {
+        "id": "P01-r2",
+        "rating": 2,
+        "text": "用了两周，拍照偏色，发热明显。",
+        "date": "2026-08-09"
+      },
+      {
+        "id": "P01-r3",
+        "rating": 4,
+        "text": "买来送人的，打游戏也不怎么热，偶尔卡顿。",
+        "date": "2026-08-13"
+      },
+      {
+        "id": "P01-r4",
+        "rating": 5,
+        "text": "第二次买了，系统很流畅，手感很好，不重。",
+        "date": "2026-09-04"
+      },
+      {
+        "id": "P01-r5",
+        "rating": 4,
+        "text": "买来送人的，发热明显，续航不错。",
+        "date": "2026-09-06"
+      },
+      {
+        "id": "P01-r6",
+        "rating": 4,
+        "text": "用了两周，手感一般，拍照清楚，夜景也好。",
+        "date": "2026-09-23"
+      },
+      {
+        "id": "P01-r7",
+        "rating": 4,
+        "text": "第二次买了，玩一会儿就发热，系统很流畅。",
+        "date": "2026-09-23"
+      },
+      {
+        "id": "P01-r8",
+        "rating": 5,
+        "text": "用了两周，手感很好，不重，系统很流畅。",
+        "date": "2026-08-13"
+      }
+    ]
+  },
+  {
+    "id": "P02",
+    "title": "Redmi K80",
+    "category": "手机",
+    "brand": "小米",
+    "price": 2499,
+    "detail_price": null,
+    "stock": 150,
+    "rating": 4.6,
+    "sales": 64000,
+    "seller": "小米官方旗舰店",
+    "seller_rating": 4.9,
+    "features": [
+      "5G",
+      "长续航"
+    ],
+    "updated_at": "2026-09-27",
+    "specs": {
+      "重量": "190g",
+      "屏幕": "6.6英寸",
+      "电池": "7000mAh"
+    },
+    "reviews": [
+      {
+        "id": "P02-r1",
+        "rating": 5,
+        "text": "续航很顶，重度用一天没问题，拍照清楚，夜景也好。",
+        "date": "2026-09-25"
+      },
+      {
+        "id": "P02-r2",
+        "rating": 5,
+        "text": "第二次买了，续航不错，拍照清楚，夜景也好。",
+        "date": "2026-07-13"
+      },
+      {
+        "id": "P02-r3",
+        "rating": 5,
+        "text": "买来送人的，用着很顺，打游戏也不怎么热。",
+        "date": "2026-09-05"
+      },
+      {
+        "id": "P02-r4",
+        "rating": 5,
+        "text": "对比了好几款，温控不错，续航很顶，重度用一天没问题。",
+        "date": "2026-07-11"
+      },
+      {
+        "id": "P02-r5",
+        "rating": 5,
+        "text": "买来送人的，用着很顺，打游戏也不怎么热。",
+        "date": "2026-09-13"
+      },
+      {
+        "id": "P02-r6",
+        "rating": 5,
+        "text": "对比了好几款，温控不错，系统很流畅。",
+        "date": "2026-07-22"
+      },
+      {
+        "id": "P02-r7",
+        "rating": 5,
+        "text": "第二次买了，拿着舒服，温控不错。",
+        "date": "2026-06-30"
+      },
+      {
+        "id": "P02-r8",
+        "rating": 5,
+        "text": "用了两周，续航不错，系统很流畅。",
+        "date": "2026-09-13"
+      }
+    ]
+  },
+  {
+    "id": "P03",
+    "title": "华为 Mate 70",
+    "category": "手机",
+    "brand": "华为",
+    "price": 5499,
+    "detail_price": null,
+    "stock": 30,
+    "rating": 4.8,
+    "sales": 25000,
+    "seller": "华为官方旗舰店",
+    "seller_rating": 4.9,
+    "features": [
+      "5G",
+      "无线充电"
+    ],
+    "updated_at": "2026-09-28",
+    "specs": {
+      "重量": "227g",
+      "屏幕": "6.6英寸",
+      "电池": "5000mAh"
+    },
+    "reviews": [
+      {
+        "id": "P03-r1",
+        "rating": 5,
+        "text": "买来送人的，拿着舒服，打游戏也不怎么热。",
+        "date": "2026-08-02"
+      },
+      {
+        "id": "P03-r2",
+        "rating": 5,
+        "text": "打游戏也不怎么热，拍照不错。",
+        "date": "2026-09-06"
+      },
+      {
+        "id": "P03-r3",
+        "rating": 5,
+        "text": "用了两周，用着很顺，温控不错。",
+        "date": "2026-09-16"
+      },
+      {
+        "id": "P03-r4",
+        "rating": 5,
+        "text": "第二次买了，系统很流畅，续航不错。",
+        "date": "2026-08-12"
+      },
+      {
+        "id": "P03-r5",
+        "rating": 5,
+        "text": "用了两周，拿着舒服，续航不错。",
+        "date": "2026-08-24"
+      },
+      {
+        "id": "P03-r6",
+        "rating": 5,
+        "text": "买来送人的，温控不错，续航不错。",
+        "date": "2026-07-18"
+      },
+      {
+        "id": "P03-r7",
+        "rating": 4,
+        "text": "手感一般，系统很流畅。",
+        "date": "2026-09-15"
+      },
+      {
+        "id": "P03-r8",
+        "rating": 5,
+        "text": "续航很顶，重度用一天没问题，打游戏也不怎么热。",
+        "date": "2026-08-30"
+      }
+    ]
+  },
+  {
+    "id": "P04",
+    "title": "华为 nova 13",
+    "category": "手机",
+    "brand": "华为",
+    "price": 2699,
+    "detail_price": null,
+    "stock": 95,
+    "rating": 4.6,
+    "sales": 37000,
+    "seller": "华为官方旗舰店",
+    "seller_rating": 4.9,
+    "features": [
+      "5G"
+    ],
+    "updated_at": "2026-09-26",
+    "specs": {
+      "重量": "191g",
+      "屏幕": "6.3英寸",
+      "电池": "6500mAh"
+    },
+    "reviews": [
+      {
+        "id": "P04-r1",
+        "rating": 5,
+        "text": "对比了好几款，用着很顺，续航不错。",
+        "date": "2026-07-08"
+      },
+      {
+        "id": "P04-r2",
+        "rating": 5,
+        "text": "第二次买了，手感很好，不重，拍照不错。",
+        "date": "2026-09-18"
+      },
+      {
+        "id": "P04-r3",
+        "rating": 2,
+        "text": "用了两周，掉电有点快，动画有点卡。",
+        "date": "2026-08-27"
+      },
+      {
+        "id": "P04-r4",
+        "rating": 4,
+        "text": "对比了好几款，打游戏也不怎么热，偏重，单手拿久了累。",
+        "date": "2026-08-27"
+      },
+      {
+        "id": "P04-r5",
+        "rating": 5,
+        "text": "对比了好几款，打游戏也不怎么热，用着很顺。",
+        "date": "2026-08-31"
+      },
+      {
+        "id": "P04-r6",
+        "rating": 5,
+        "text": "用了两周，系统很流畅，拿着舒服。",
+        "date": "2026-09-25"
+      },
+      {
+        "id": "P04-r7",
+        "rating": 5,
+        "text": "第二次买了，续航很顶，重度用一天没问题，温控不错。",
+        "date": "2026-08-30"
+      },
+      {
+        "id": "P04-r8",
+        "rating": 5,
+        "text": "对比了好几款，续航不错，打游戏也不怎么热。",
+        "date": "2026-09-06"
+      }
+    ]
+  },
+  {
+    "id": "P05",
+    "title": "iPhone 16",
+    "category": "手机",
+    "brand": "苹果",
+    "price": 5999,
+    "detail_price": null,
+    "stock": 60,
+    "rating": 4.8,
+    "sales": 72000,
+    "seller": "Apple 官方旗舰店",
+    "seller_rating": 5.0,
+    "features": [
+      "5G",
+      "无线充电"
+    ],
+    "updated_at": "2026-09-29",
+    "specs": {
+      "重量": "0.210kg",
+      "屏幕": "6.1英寸",
+      "电池": "5500mAh"
+    },
+    "reviews": [
+      {
+        "id": "P05-r1",
+        "rating": 5,
+        "text": "买来送人的，手感很好，不重，续航不错。",
+        "date": "2026-09-05"
+      },
+      {
+        "id": "P05-r2",
+        "rating": 5,
+        "text": "第二次买了，拍照不错，续航很顶，重度用一天没问题。",
+        "date": "2026-08-13"
+      },
+      {
+        "id": "P05-r3",
+        "rating": 5,
+        "text": "拍照不错，温控不错。",
+        "date": "2026-08-04"
+      },
+      {
+        "id": "P05-r4",
+        "rating": 5,
+        "text": "对比了好几款，拿着舒服，用着很顺。",
+        "date": "2026-09-03"
+      },
+      {
+        "id": "P05-r5",
+        "rating": 5,
+        "text": "续航不错，系统很流畅。",
+        "date": "2026-08-27"
+      },
+      {
+        "id": "P05-r6",
+        "rating": 5,
+        "text": "买来送人的，拍照不错，打游戏也不怎么热。",
+        "date": "2026-08-31"
+      },
+      {
+        "id": "P05-r7",
+        "rating": 5,
+        "text": "对比了好几款，续航不错，用着很顺。",
+        "date": "2026-09-14"
+      },
+      {
+        "id": "P05-r8",
+        "rating": 5,
+        "text": "买来送人的，系统很流畅，拿着舒服。",
+        "date": "2026-07-16"
+      }
+    ]
+  },
+  {
+    "id": "P06",
+    "title": "iPhone 16e",
+    "category": "手机",
+    "brand": "苹果",
+    "price": 4499,
+    "detail_price": null,
+    "stock": 80,
+    "rating": 4.6,
+    "sales": 28000,
+    "seller": "Apple 官方旗舰店",
+    "seller_rating": 5.0,
+    "features": [
+      "5G"
+    ],
+    "updated_at": "2026-09-29",
+    "specs": {
+      "重量": "0.177kg",
+      "屏幕": "6.8英寸",
+      "电池": "5000mAh"
+    },
+    "reviews": [
+      {
+        "id": "P06-r1",
+        "rating": 5,
+        "text": "买来送人的，用着很顺，手感很好，不重。",
+        "date": "2026-08-26"
+      },
+      {
+        "id": "P06-r2",
+        "rating": 5,
+        "text": "第二次买了，系统很流畅，拍照清楚，夜景也好。",
+        "date": "2026-09-20"
+      },
+      {
+        "id": "P06-r3",
+        "rating": 5,
+        "text": "买来送人的，拍照不错，续航很顶，重度用一天没问题。",
+        "date": "2026-08-05"
+      },
+      {
+        "id": "P06-r4",
+        "rating": 5,
+        "text": "第二次买了，续航不错，温控不错。",
+        "date": "2026-07-02"
+      },
+      {
+        "id": "P06-r5",
+        "rating": 5,
+        "text": "对比了好几款，打游戏也不怎么热，拍照清楚，夜景也好。",
+        "date": "2026-07-21"
+      },
+      {
+        "id": "P06-r6",
+        "rating": 5,
+        "text": "买来送人的，打游戏也不怎么热，拿着舒服。",
+        "date": "2026-07-13"
+      },
+      {
+        "id": "P06-r7",
+        "rating": 5,
+        "text": "第二次买了，拿着舒服，拍照清楚，夜景也好。",
+        "date": "2026-08-01"
+      },
+      {
+        "id": "P06-r8",
+        "rating": 5,
+        "text": "拍照清楚，夜景也好，用着很顺。",
+        "date": "2026-08-29"
+      }
+    ]
+  },
+  {
+    "id": "P07",
+    "title": "OPPO Reno13",
+    "category": "手机",
+    "brand": "OPPO",
+    "price": 2699,
+    "detail_price": null,
+    "stock": 100,
+    "rating": 4.5,
+    "sales": 31000,
+    "seller": "OPPO 官方旗舰店",
+    "seller_rating": 4.8,
+    "features": [
+      "5G",
+      "防水"
+    ],
+    "updated_at": "2026-09-25",
+    "specs": {
+      "重量": "0.211kg",
+      "屏幕": "6.7英寸",
+      "电池": "4000mAh"
+    },
+    "reviews": [
+      {
+        "id": "P07-r1",
+        "rating": 4,
+        "text": "买来送人的，系统很流畅，续航一般，下午就没电。",
+        "date": "2026-07-20"
+      },
+      {
+        "id": "P07-r2",
+        "rating": 5,
+        "text": "对比了好几款，系统很流畅，拍照不错。",
+        "date": "2026-09-07"
+      },
+      {
+        "id": "P07-r3",
+        "rating": 5,
+        "text": "拿着舒服，用着很顺。",
+        "date": "2026-07-22"
+      },
+      {
+        "id": "P07-r4",
+        "rating": 5,
+        "text": "对比了好几款，拍照清楚，夜景也好，续航不错。",
+        "date": "2026-07-06"
+      },
+      {
+        "id": "P07-r5",
+        "rating": 4,
+        "text": "手感很好，不重，拍照一般，暗光糊。",
+        "date": "2026-09-15"
+      },
+      {
+        "id": "P07-r6",
+        "rating": 5,
+        "text": "用了两周，拍照不错，续航不错。",
+        "date": "2026-08-07"
+      },
+      {
+        "id": "P07-r7",
+        "rating": 5,
+        "text": "第二次买了，拍照不错，温控不错。",
+        "date": "2026-08-26"
+      },
+      {
+        "id": "P07-r8",
+        "rating": 5,
+        "text": "对比了好几款，拍照清楚，夜景也好，手感很好，不重。",
+        "date": "2026-08-10"
+      }
+    ]
+  },
+  {
+    "id": "P08",
+    "title": "iQOO Neo10",
+    "category": "手机",
+    "brand": "vivo",
+    "price": 2399,
+    "detail_price": null,
+    "stock": 120,
+    "rating": 4.6,
+    "sales": 45000,
+    "seller": "iQOO 官方旗舰店",
+    "seller_rating": 4.8,
+    "features": [
+      "5G",
+      "长续航"
+    ],
+    "updated_at": "2026-09-24",
+    "specs": {
+      "重量": "0.176kg",
+      "屏幕": "6.7英寸",
+      "电池": "7000mAh"
+    },
+    "reviews": [
+      {
+        "id": "P08-r1",
+        "rating": 5,
+        "text": "对比了好几款，续航很顶，重度用一天没问题，用着很顺。",
+        "date": "2026-09-19"
+      },
+      {
+        "id": "P08-r2",
+        "rating": 5,
+        "text": "用了两周，系统很流畅，拍照清楚，夜景也好。",
+        "date": "2026-08-02"
+      },
+      {
+        "id": "P08-r3",
+        "rating": 4,
+        "text": "续航一般，下午就没电，打游戏也不怎么热。",
+        "date": "2026-07-17"
+      },
+      {
+        "id": "P08-r4",
+        "rating": 5,
+        "text": "用了两周，温控不错，用着很顺。",
+        "date": "2026-08-23"
+      },
+      {
+        "id": "P08-r5",
+        "rating": 4,
+        "text": "用了两周，拍照清楚，夜景也好，偏重，单手拿久了累。",
+        "date": "2026-07-15"
+      },
+      {
+        "id": "P08-r6",
+        "rating": 5,
+        "text": "对比了好几款，手感很好，不重，系统很流畅。",
+        "date": "2026-07-18"
+      },
+      {
+        "id": "P08-r7",
+        "rating": 5,
+        "text": "对比了好几款，用着很顺，拿着舒服。",
+        "date": "2026-07-03"
+      },
+      {
+        "id": "P08-r8",
+        "rating": 5,
+        "text": "第二次买了，系统很流畅，续航不错。",
+        "date": "2026-08-16"
+      }
+    ]
+  },
+  {
+    "id": "P09",
+    "title": "一加 Ace 5",
+    "category": "手机",
+    "brand": "一加",
+    "price": 2299,
+    "detail_price": null,
+    "stock": 85,
+    "rating": 4.6,
+    "sales": 39000,
+    "seller": "一加官方旗舰店",
+    "seller_rating": 4.8,
+    "features": [
+      "5G",
+      "长续航"
+    ],
+    "updated_at": "2026-09-23",
+    "specs": {
+      "重量": "0.182kg",
+      "屏幕": "6.1英寸",
+      "电池": "6500mAh"
+    },
+    "reviews": [
+      {
+        "id": "P09-r1",
+        "rating": 5,
+        "text": "手感很好，不重，温控不错。",
+        "date": "2026-08-15"
+      },
+      {
+        "id": "P09-r2",
+        "rating": 5,
+        "text": "拍照清楚，夜景也好，手感很好，不重。",
+        "date": "2026-07-08"
+      },
+      {
+        "id": "P09-r3",
+        "rating": 5,
+        "text": "拿着舒服，拍照不错。",
+        "date": "2026-09-18"
+      },
+      {
+        "id": "P09-r4",
+        "rating": 5,
+        "text": "用了两周，拿着舒服，用着很顺。",
+        "date": "2026-08-03"
+      },
+      {
+        "id": "P09-r5",
+        "rating": 5,
+        "text": "系统很流畅，续航不错。",
+        "date": "2026-09-07"
+      },
+      {
+        "id": "P09-r6",
+        "rating": 5,
+        "text": "对比了好几款，系统很流畅，拍照清楚，夜景也好。",
+        "date": "2026-07-01"
+      },
+      {
+        "id": "P09-r7",
+        "rating": 5,
+        "text": "拍照不错，拿着舒服。",
+        "date": "2026-07-10"
+      },
+      {
+        "id": "P09-r8",
+        "rating": 5,
+        "text": "买来送人的，续航不错，拍照不错。",
+        "date": "2026-09-20"
+      }
+    ]
+  },
+  {
+    "id": "P10",
+    "title": "Redmi Note 14",
+    "category": "手机",
+    "brand": "小米",
+    "price": 1199,
+    "detail_price": null,
+    "stock": 300,
+    "rating": 4.4,
+    "sales": 120000,
+    "seller": "小米官方旗舰店",
+    "seller_rating": 4.9,
+    "features": [
+      "5G",
+      "长续航"
+    ],
+    "updated_at": "2026-09-27",
+    "specs": {
+      "重量": "0.180kg",
+      "屏幕": "6.7英寸",
+      "电池": "6000mAh"
+    },
+    "reviews": [
+      {
+        "id": "P10-r1",
+        "rating": 2,
+        "text": "拍照一般，暗光糊，偶尔卡顿。",
+        "date": "2026-07-27"
+      },
+      {
+        "id": "P10-r2",
+        "rating": 4,
+        "text": "拍照一般，暗光糊，系统很流畅。",
+        "date": "2026-09-07"
+      },
+      {
+        "id": "P10-r3",
+        "rating": 2,
+        "text": "拍照偏色，手感一般。",
+        "date": "2026-07-13"
+      },
+      {
+        "id": "P10-r4",
+        "rating": 4,
+        "text": "买来送人的，拍照不错，玩一会儿就发热。",
+        "date": "2026-07-22"
+      },
+      {
+        "id": "P10-r5",
+        "rating": 4,
+        "text": "第二次买了，拍照偏色，续航不错。",
+        "date": "2026-08-07"
+      },
+      {
+        "id": "P10-r6",
+        "rating": 2,
+        "text": "第二次买了，偶尔卡顿，手感一般。",
+        "date": "2026-09-20"
+      },
+      {
+        "id": "P10-r7",
+        "rating": 4,
+        "text": "用了两周，打游戏也不怎么热，拍照偏色。",
+        "date": "2026-07-05"
+      },
+      {
+        "id": "P10-r8",
+        "rating": 4,
+        "text": "用了两周，用着很顺，拍照偏色。",
+        "date": "2026-07-27"
+      }
+    ]
+  },
+  {
+    "id": "S01",
+    "title": "耐克 Pegasus 41",
+    "category": "跑鞋",
+    "brand": "耐克",
+    "price": 899,
+    "detail_price": null,
+    "stock": 60,
+    "rating": 4.7,
+    "sales": 41000,
+    "seller": "Nike 官方旗舰店",
+    "seller_rating": 4.9,
+    "features": [
+      "缓震"
+    ],
+    "updated_at": "2026-09-26",
+    "specs": {
+      "重量": "261g",
+      "落差": "8mm"
+    },
+    "reviews": [
+      {
+        "id": "S01-r1",
+        "rating": 5,
+        "text": "尺码正好，挺耐磨。",
+        "date": "2026-07-23"
+      },
+      {
+        "id": "S01-r2",
+        "rating": 5,
+        "text": "对比了好几款，尺码正好，重量很轻。",
+        "date": "2026-09-16"
+      },
+      {
+        "id": "S01-r3",
+        "rating": 5,
+        "text": "买来送人的，大底耐磨，跑了三百公里还好，缓震很好，长距离脚不累。",
+        "date": "2026-08-07"
+      },
+      {
+        "id": "S01-r4",
+        "rating": 5,
+        "text": "第二次买了，尺码正好，很轻，跑起来没负担。",
+        "date": "2026-08-27"
+      },
+      {
+        "id": "S01-r5",
+        "rating": 5,
+        "text": "第二次买了，缓震很好，长距离脚不累，挺耐磨。",
+        "date": "2026-08-28"
+      },
+      {
+        "id": "S01-r6",
+        "rating": 5,
+        "text": "用了两周，缓震很好，长距离脚不累，尺码标准。",
+        "date": "2026-07-03"
+      },
+      {
+        "id": "S01-r7",
+        "rating": 5,
+        "text": "对比了好几款，尺码正好，很轻，跑起来没负担。",
+        "date": "2026-07-31"
+      },
+      {
+        "id": "S01-r8",
+        "rating": 5,
+        "text": "第二次买了，尺码正好，很轻，跑起来没负担。",
+        "date": "2026-07-18"
+      }
+    ]
+  },
+  {
+    "id": "S02",
+    "title": "耐克 Vomero 18",
+    "category": "跑鞋",
+    "brand": "耐克",
+    "price": 1099,
+    "detail_price": null,
+    "stock": 40,
+    "rating": 4.7,
+    "sales": 12000,
+    "seller": "Nike 官方旗舰店",
+    "seller_rating": 4.9,
+    "features": [
+      "缓震"
+    ],
+    "updated_at": "2026-09-26",
+    "specs": {
+      "重量": "0.24kg",
+      "落差": "10mm"
+    },
+    "reviews": [
+      {
+        "id": "S02-r1",
+        "rating": 5,
+        "text": "挺耐磨，尺码正好。",
+        "date": "2026-07-05"
+      },
+      {
+        "id": "S02-r2",
+        "rating": 5,
+        "text": "第二次买了，很轻，跑起来没负担，尺码正好。",
+        "date": "2026-09-02"
+      },
+      {
+        "id": "S02-r3",
+        "rating": 5,
+        "text": "对比了好几款，缓震很好，长距离脚不累，重量很轻。",
+        "date": "2026-07-26"
+      },
+      {
+        "id": "S02-r4",
+        "rating": 5,
+        "text": "对比了好几款，挺耐磨，尺码标准。",
+        "date": "2026-08-17"
+      },
+      {
+        "id": "S02-r5",
+        "rating": 5,
+        "text": "买来送人的，挺耐磨，重量很轻。",
+        "date": "2026-08-13"
+      },
+      {
+        "id": "S02-r6",
+        "rating": 5,
+        "text": "用了两周，大底耐磨，跑了三百公里还好，很轻，跑起来没负担。",
+        "date": "2026-07-31"
+      },
+      {
+        "id": "S02-r7",
+        "rating": 5,
+        "text": "对比了好几款，挺耐磨，尺码正好。",
+        "date": "2026-08-23"
+      },
+      {
+        "id": "S02-r8",
+        "rating": 5,
+        "text": "大底耐磨，跑了三百公里还好，尺码标准。",
+        "date": "2026-08-13"
+      }
+    ]
+  },
+  {
+    "id": "S03",
+    "title": "阿迪达斯 Adizero SL2",
+    "category": "跑鞋",
+    "brand": "阿迪达斯",
+    "price": 699,
+    "detail_price": null,
+    "stock": 70,
+    "rating": 4.6,
+    "sales": 23000,
+    "seller": "adidas 官方旗舰店",
+    "seller_rating": 4.8,
+    "features": [
+      "轻量"
+    ],
+    "updated_at": "2026-09-25",
+    "specs": {
+      "重量": "221g",
+      "落差": "8mm"
+    },
+    "reviews": [
+      {
+        "id": "S03-r1",
+        "rating": 4,
+        "text": "用了两周，大底磨得快，重量很轻。",
+        "date": "2026-07-17"
+      },
+      {
+        "id": "S03-r2",
+        "rating": 5,
+        "text": "用了两周，缓震很好，长距离脚不累，尺码正好。",
+        "date": "2026-07-10"
+      },
+      {
+        "id": "S03-r3",
+        "rating": 5,
+        "text": "买来送人的，缓震很好，长距离脚不累，很轻，跑起来没负担。",
+        "date": "2026-08-03"
+      },
+      {
+        "id": "S03-r4",
+        "rating": 5,
+        "text": "用了两周，脚感软，缓震不错，尺码正好。",
+        "date": "2026-09-01"
+      },
+      {
+        "id": "S03-r5",
+        "rating": 5,
+        "text": "用了两周，尺码标准，大底耐磨，跑了三百公里还好。",
+        "date": "2026-08-16"
+      },
+      {
+        "id": "S03-r6",
+        "rating": 5,
+        "text": "对比了好几款，大底耐磨，跑了三百公里还好，缓震很好，长距离脚不累。",
+        "date": "2026-08-21"
+      },
+      {
+        "id": "S03-r7",
+        "rating": 5,
+        "text": "对比了好几款，尺码标准，脚感软，缓震不错。",
+        "date": "2026-08-25"
+      },
+      {
+        "id": "S03-r8",
+        "rating": 5,
+        "text": "第二次买了，大底耐磨，跑了三百公里还好，尺码正好。",
+        "date": "2026-08-14"
+      }
+    ]
+  },
+  {
+    "id": "S04",
+    "title": "阿迪达斯 Ultraboost 5",
+    "category": "跑鞋",
+    "brand": "阿迪达斯",
+    "price": 1299,
+    "detail_price": null,
+    "stock": 35,
+    "rating": 4.6,
+    "sales": 16000,
+    "seller": "adidas 官方旗舰店",
+    "seller_rating": 4.8,
+    "features": [
+      "缓震"
+    ],
+    "updated_at": "2026-09-25",
+    "specs": {
+      "重量": "0.31kg",
+      "落差": "0.6cm"
+    },
+    "reviews": [
+      {
+        "id": "S04-r1",
+        "rating": 4,
+        "text": "对比了好几款，有点重，脚感软，缓震不错。",
+        "date": "2026-07-14"
+      },
+      {
+        "id": "S04-r2",
+        "rating": 5,
+        "text": "用了两周，脚感软，缓震不错，挺耐磨。",
+        "date": "2026-07-02"
+      },
+      {
+        "id": "S04-r3",
+        "rating": 4,
+        "text": "有点重，缓震很好，长距离脚不累。",
+        "date": "2026-07-12"
+      },
+      {
+        "id": "S04-r4",
+        "rating": 5,
+        "text": "买来送人的，脚感软，缓震不错，尺码正好。",
+        "date": "2026-08-18"
+      },
+      {
+        "id": "S04-r5",
+        "rating": 2,
+        "text": "偏重，不适合比赛，不太耐磨。",
+        "date": "2026-08-29"
+      },
+      {
+        "id": "S04-r6",
+        "rating": 5,
+        "text": "对比了好几款，缓震很好，长距离脚不累，尺码正好。",
+        "date": "2026-08-01"
+      },
+      {
+        "id": "S04-r7",
+        "rating": 5,
+        "text": "买来送人的，很轻，跑起来没负担，尺码标准。",
+        "date": "2026-09-12"
+      },
+      {
+        "id": "S04-r8",
+        "rating": 2,
+        "text": "鞋楦偏窄，有点重。",
+        "date": "2026-07-03"
+      }
+    ]
+  },
+  {
+    "id": "S05",
+    "title": "李宁 赤兔 7 Pro",
+    "category": "跑鞋",
+    "brand": "李宁",
+    "price": 499,
+    "detail_price": null,
+    "stock": 140,
+    "rating": 4.7,
+    "sales": 58000,
+    "seller": "李宁官方旗舰店",
+    "seller_rating": 4.8,
+    "features": [
+      "轻量"
+    ],
+    "updated_at": "2026-09-27",
+    "specs": {
+      "重量": "0.19kg",
+      "落差": "10mm"
+    },
+    "reviews": [
+      {
+        "id": "S05-r1",
+        "rating": 5,
+        "text": "大底耐磨，跑了三百公里还好，尺码正好。",
+        "date": "2026-07-16"
+      },
+      {
+        "id": "S05-r2",
+        "rating": 4,
+        "text": "尺码偏小，建议大半码，很轻，跑起来没负担。",
+        "date": "2026-08-13"
+      },
+      {
+        "id": "S05-r3",
+        "rating": 5,
+        "text": "第二次买了，很轻，跑起来没负担，大底耐磨，跑了三百公里还好。",
+        "date": "2026-08-11"
+      },
+      {
+        "id": "S05-r4",
+        "rating": 4,
+        "text": "买来送人的，不太耐磨，缓震很好，长距离脚不累。",
+        "date": "2026-09-19"
+      },
+      {
+        "id": "S05-r5",
+        "rating": 5,
+        "text": "第二次买了，重量很轻，缓震很好，长距离脚不累。",
+        "date": "2026-07-21"
+      },
+      {
+        "id": "S05-r6",
+        "rating": 5,
+        "text": "用了两周，大底耐磨，跑了三百公里还好，缓震很好，长距离脚不累。",
+        "date": "2026-07-11"
+      },
+      {
+        "id": "S05-r7",
+        "rating": 5,
+        "text": "很轻，跑起来没负担，挺耐磨。",
+        "date": "2026-07-05"
+      },
+      {
+        "id": "S05-r8",
+        "rating": 5,
+        "text": "第二次买了，缓震很好，长距离脚不累，重量很轻。",
+        "date": "2026-09-09"
+      }
+    ]
+  },
+  {
+    "id": "S06",
+    "title": "李宁 飞电 4 Challenger",
+    "category": "跑鞋",
+    "brand": "李宁",
+    "price": 899,
+    "detail_price": null,
+    "stock": 50,
+    "rating": 4.8,
+    "sales": 22000,
+    "seller": "李宁官方旗舰店",
+    "seller_rating": 4.8,
+    "features": [
+      "轻量",
+      "缓震"
+    ],
+    "updated_at": "2026-09-27",
+    "specs": {
+      "重量": "0.20kg",
+      "落差": "10mm"
+    },
+    "reviews": [
+      {
+        "id": "S06-r1",
+        "rating": 5,
+        "text": "买来送人的，大底耐磨，跑了三百公里还好，尺码标准。",
+        "date": "2026-08-21"
+      },
+      {
+        "id": "S06-r2",
+        "rating": 4,
+        "text": "尺码偏小，建议大半码，脚感软，缓震不错。",
+        "date": "2026-07-13"
+      },
+      {
+        "id": "S06-r3",
+        "rating": 5,
+        "text": "第二次买了，重量很轻，尺码标准。",
+        "date": "2026-09-23"
+      },
+      {
+        "id": "S06-r4",
+        "rating": 5,
+        "text": "对比了好几款，大底耐磨，跑了三百公里还好，脚感软，缓震不错。",
+        "date": "2026-08-06"
+      },
+      {
+        "id": "S06-r5",
+        "rating": 4,
+        "text": "买来送人的，缓震一般，挺耐磨。",
+        "date": "2026-07-14"
+      },
+      {
+        "id": "S06-r6",
+        "rating": 4,
+        "text": "买来送人的，脚感软，缓震不错，尺码偏小，建议大半码。",
+        "date": "2026-08-23"
+      },
+      {
+        "id": "S06-r7",
+        "rating": 4,
+        "text": "买来送人的，脚感软，缓震不错，偏重，不适合比赛。",
+        "date": "2026-07-23"
+      },
+      {
+        "id": "S06-r8",
+        "rating": 5,
+        "text": "第二次买了，脚感软，缓震不错，挺耐磨。",
+        "date": "2026-09-14"
+      }
+    ]
+  },
+  {
+    "id": "S07",
+    "title": "安踏 C202 5",
+    "category": "跑鞋",
+    "brand": "安踏",
+    "price": 599,
+    "detail_price": null,
+    "stock": 90,
+    "rating": 4.6,
+    "sales": 34000,
+    "seller": "安踏官方旗舰店",
+    "seller_rating": 4.7,
+    "features": [
+      "缓震"
+    ],
+    "updated_at": "2026-09-24",
+    "specs": {
+      "重量": "0.31kg",
+      "落差": "10mm"
+    },
+    "reviews": [
+      {
+        "id": "S07-r1",
+        "rating": 4,
+        "text": "尺码偏小，建议大半码，大底耐磨，跑了三百公里还好。",
+        "date": "2026-09-17"
+      },
+      {
+        "id": "S07-r2",
+        "rating": 5,
+        "text": "第二次买了，挺耐磨，重量很轻。",
+        "date": "2026-08-19"
+      },
+      {
+        "id": "S07-r3",
+        "rating": 4,
+        "text": "买来送人的，尺码偏小，建议大半码，大底耐磨，跑了三百公里还好。",
+        "date": "2026-07-19"
+      },
+      {
+        "id": "S07-r4",
+        "rating": 4,
+        "text": "第二次买了，重量很轻，尺码偏小，建议大半码。",
+        "date": "2026-09-01"
+      },
+      {
+        "id": "S07-r5",
+        "rating": 4,
+        "text": "用了两周，尺码偏小，建议大半码，缓震很好，长距离脚不累。",
+        "date": "2026-08-06"
+      },
+      {
+        "id": "S07-r6",
+        "rating": 4,
+        "text": "脚感软，缓震不错，尺码偏小，建议大半码。",
+        "date": "2026-08-14"
+      },
+      {
+        "id": "S07-r7",
+        "rating": 5,
+        "text": "第二次买了，尺码标准，重量很轻。",
+        "date": "2026-09-07"
+      },
+      {
+        "id": "S07-r8",
+        "rating": 5,
+        "text": "用了两周，重量很轻，大底耐磨，跑了三百公里还好。",
+        "date": "2026-07-01"
+      }
+    ]
+  },
+  {
+    "id": "S08",
+    "title": "安踏 马赫 4",
+    "category": "跑鞋",
+    "brand": "安踏",
+    "price": 449,
+    "detail_price": null,
+    "stock": 160,
+    "rating": 4.5,
+    "sales": 47000,
+    "seller": "安踏官方旗舰店",
+    "seller_rating": 4.7,
+    "features": [
+      "轻量"
+    ],
+    "updated_at": "2026-09-24",
+    "specs": {
+      "重量": "203g",
+      "落差": "10mm"
+    },
+    "reviews": [
+      {
+        "id": "S08-r1",
+        "rating": 5,
+        "text": "第二次买了，尺码正好，大底耐磨，跑了三百公里还好。",
+        "date": "2026-07-29"
+      },
+      {
+        "id": "S08-r2",
+        "rating": 5,
+        "text": "缓震很好，长距离脚不累，重量很轻。",
+        "date": "2026-08-06"
+      },
+      {
+        "id": "S08-r3",
+        "rating": 4,
+        "text": "对比了好几款，尺码正好，大底磨得快。",
+        "date": "2026-07-11"
+      },
+      {
+        "id": "S08-r4",
+        "rating": 5,
+        "text": "买来送人的，挺耐磨，重量很轻。",
+        "date": "2026-09-22"
+      },
+      {
+        "id": "S08-r5",
+        "rating": 5,
+        "text": "对比了好几款，大底耐磨，跑了三百公里还好，尺码标准。",
+        "date": "2026-08-04"
+      },
+      {
+        "id": "S08-r6",
+        "rating": 5,
+        "text": "第二次买了，脚感软，缓震不错，重量很轻。",
+        "date": "2026-07-08"
+      },
+      {
+        "id": "S08-r7",
+        "rating": 4,
+        "text": "对比了好几款，脚感软，缓震不错，有点重。",
+        "date": "2026-07-12"
+      },
+      {
+        "id": "S08-r8",
+        "rating": 5,
+        "text": "第二次买了，脚感软，缓震不错，尺码标准。",
+        "date": "2026-08-12"
+      }
+    ]
+  },
+  {
+    "id": "K01",
+    "title": "罗技 G515 TKL",
+    "category": "机械键盘",
+    "brand": "罗技",
+    "price": 799,
+    "detail_price": null,
+    "stock": 45,
+    "rating": 4.6,
+    "sales": 9000,
+    "seller": "罗技官方旗舰店",
+    "seller_rating": 4.8,
+    "features": [
+      "轻量"
+    ],
+    "updated_at": "2026-09-22",
+    "specs": {
+      "重量": "0.83kg",
+      "长度": "440mm",
+      "键数": "104键"
+    },
+    "reviews": [
+      {
+        "id": "K01-r1",
+        "rating": 5,
+        "text": "对比了好几款，做工扎实，没有钢板音，很安静。",
+        "date": "2026-08-19"
+      },
+      {
+        "id": "K01-r2",
+        "rating": 5,
+        "text": "对比了好几款，做工扎实，没有钢板音，连接稳定，不掉线。",
+        "date": "2026-08-07"
+      },
+      {
+        "id": "K01-r3",
+        "rating": 5,
+        "text": "用了两周，接收器很稳，做工不错。",
+        "date": "2026-07-28"
+      },
+      {
+        "id": "K01-r4",
+        "rating": 5,
+        "text": "用了两周，做工扎实，没有钢板音，很安静。",
+        "date": "2026-09-07"
+      },
+      {
+        "id": "K01-r5",
+        "rating": 5,
+        "text": "用了两周，手感很好，段落清楚，连接稳定，不掉线。",
+        "date": "2026-09-03"
+      },
+      {
+        "id": "K01-r6",
+        "rating": 5,
+        "text": "第二次买了，手感很好，段落清楚，连接稳定，不掉线。",
+        "date": "2026-09-04"
+      },
+      {
+        "id": "K01-r7",
+        "rating": 5,
+        "text": "买来送人的，做工不错，手感很好，段落清楚。",
+        "date": "2026-08-22"
+      },
+      {
+        "id": "K01-r8",
+        "rating": 5,
+        "text": "对比了好几款，接收器很稳，打字手感不错。",
+        "date": "2026-08-22"
+      }
+    ]
+  },
+  {
+    "id": "K02",
+    "title": "罗技 G610",
+    "category": "机械键盘",
+    "brand": "罗技",
+    "price": 599,
+    "detail_price": null,
+    "stock": 55,
+    "rating": 4.5,
+    "sales": 14000,
+    "seller": "罗技官方旗舰店",
+    "seller_rating": 4.8,
+    "features": [],
+    "updated_at": "2026-09-22",
+    "specs": {
+      "重量": "1.11kg",
+      "长度": "355mm",
+      "键数": "87键"
+    },
+    "reviews": [
+      {
+        "id": "K02-r1",
+        "rating": 2,
+        "text": "对比了好几款，有点吵，边缘有毛刺。",
+        "date": "2026-06-28"
+      },
+      {
+        "id": "K02-r2",
+        "rating": 5,
+        "text": "用了两周，手感很好，段落清楚，接收器很稳。",
+        "date": "2026-07-05"
+      },
+      {
+        "id": "K02-r3",
+        "rating": 4,
+        "text": "用了两周，有点吵，做工扎实，没有钢板音。",
+        "date": "2026-08-28"
+      },
+      {
+        "id": "K02-r4",
+        "rating": 4,
+        "text": "声音不大，办公室能用，边缘有毛刺。",
+        "date": "2026-07-20"
+      },
+      {
+        "id": "K02-r5",
+        "rating": 4,
+        "text": "对比了好几款，噪音大，晚上会吵到人，连接稳定，不掉线。",
+        "date": "2026-08-30"
+      },
+      {
+        "id": "K02-r6",
+        "rating": 5,
+        "text": "第二次买了，手感很好，段落清楚，做工不错。",
+        "date": "2026-07-18"
+      },
+      {
+        "id": "K02-r7",
+        "rating": 2,
+        "text": "第二次买了，噪音大，晚上会吵到人，蓝牙有延迟。",
+        "date": "2026-07-01"
+      },
+      {
+        "id": "K02-r8",
+        "rating": 5,
+        "text": "买来送人的，做工不错，连接稳定，不掉线。",
+        "date": "2026-08-22"
+      }
+    ]
+  },
+  {
+    "id": "K03",
+    "title": "樱桃 MX 2.0S",
+    "category": "机械键盘",
+    "brand": "樱桃",
+    "price": 499,
+    "detail_price": null,
+    "stock": 70,
+    "rating": 4.6,
+    "sales": 17000,
+    "seller": "CHERRY 官方旗舰店",
+    "seller_rating": 4.8,
+    "features": [],
+    "updated_at": "2026-09-21",
+    "specs": {
+      "重量": "1239g",
+      "长度": "440mm",
+      "键数": "104键"
+    },
+    "reviews": [
+      {
+        "id": "K03-r1",
+        "rating": 5,
+        "text": "买来送人的，声音不大，办公室能用，打字手感不错。",
+        "date": "2026-08-08"
+      },
+      {
+        "id": "K03-r2",
+        "rating": 5,
+        "text": "第二次买了，连接稳定，不掉线，做工扎实，没有钢板音。",
+        "date": "2026-06-28"
+      },
+      {
+        "id": "K03-r3",
+        "rating": 5,
+        "text": "买来送人的，做工不错，手感很好，段落清楚。",
+        "date": "2026-07-20"
+      },
+      {
+        "id": "K03-r4",
+        "rating": 5,
+        "text": "对比了好几款，做工扎实，没有钢板音，声音不大，办公室能用。",
+        "date": "2026-08-30"
+      },
+      {
+        "id": "K03-r5",
+        "rating": 5,
+        "text": "对比了好几款，很安静，接收器很稳。",
+        "date": "2026-09-04"
+      },
+      {
+        "id": "K03-r6",
+        "rating": 5,
+        "text": "用了两周，很安静，打字手感不错。",
+        "date": "2026-08-03"
+      },
+      {
+        "id": "K03-r7",
+        "rating": 5,
+        "text": "第二次买了，做工扎实，没有钢板音，声音不大，办公室能用。",
+        "date": "2026-08-04"
+      },
+      {
+        "id": "K03-r8",
+        "rating": 5,
+        "text": "对比了好几款，连接稳定，不掉线，声音不大，办公室能用。",
+        "date": "2026-07-11"
+      }
+    ]
+  },
+  {
+    "id": "K04",
+    "title": "达尔优 A87 Pro",
+    "category": "机械键盘",
+    "brand": "达尔优",
+    "price": 299,
+    "detail_price": null,
+    "stock": 130,
+    "rating": 4.5,
+    "sales": 26000,
+    "seller": "达尔优官方旗舰店",
+    "seller_rating": 4.7,
+    "features": [
+      "热插拔"
+    ],
+    "updated_at": "2026-09-20",
+    "specs": {
+      "重量": "1298g",
+      "长度": "36.0cm",
+      "键数": "87键"
+    },
+    "reviews": [
+      {
+        "id": "K04-r1",
+        "rating": 5,
+        "text": "对比了好几款，连接稳定，不掉线，打字手感不错。",
+        "date": "2026-07-28"
+      },
+      {
+        "id": "K04-r2",
+        "rating": 5,
+        "text": "用了两周，做工扎实，没有钢板音，连接稳定，不掉线。",
+        "date": "2026-07-05"
+      },
+      {
+        "id": "K04-r3",
+        "rating": 5,
+        "text": "用了两周，接收器很稳，做工扎实，没有钢板音。",
+        "date": "2026-07-11"
+      },
+      {
+        "id": "K04-r4",
+        "rating": 5,
+        "text": "对比了好几款，打字手感不错，接收器很稳。",
+        "date": "2026-08-22"
+      },
+      {
+        "id": "K04-r5",
+        "rating": 5,
+        "text": "第二次买了，打字手感不错，做工扎实，没有钢板音。",
+        "date": "2026-09-15"
+      },
+      {
+        "id": "K04-r6",
+        "rating": 5,
+        "text": "第二次买了，做工扎实，没有钢板音，很安静。",
+        "date": "2026-08-24"
+      },
+      {
+        "id": "K04-r7",
+        "rating": 4,
+        "text": "用了两周，做工扎实，没有钢板音，手感一般，有点涩。",
+        "date": "2026-07-12"
+      },
+      {
+        "id": "K04-r8",
+        "rating": 5,
+        "text": "对比了好几款，打字手感不错，声音不大，办公室能用。",
+        "date": "2026-08-09"
+      }
+    ]
+  },
+  {
+    "id": "K05",
+    "title": "阿米洛 VA87M",
+    "category": "机械键盘",
+    "brand": "阿米洛",
+    "price": 869,
+    "detail_price": null,
+    "stock": 25,
+    "rating": 4.7,
+    "sales": 5000,
+    "seller": "阿米洛官方旗舰店",
+    "seller_rating": null,
+    "features": [],
+    "updated_at": "2026-09-19",
+    "specs": {
+      "重量": "1.11kg",
+      "长度": "355mm",
+      "键数": "87键"
+    },
+    "reviews": [
+      {
+        "id": "K05-r1",
+        "rating": 5,
+        "text": "用了两周，做工不错，连接稳定，不掉线。",
+        "date": "2026-08-05"
+      },
+      {
+        "id": "K05-r2",
+        "rating": 5,
+        "text": "第二次买了，连接稳定，不掉线，声音不大，办公室能用。",
+        "date": "2026-07-23"
+      },
+      {
+        "id": "K05-r3",
+        "rating": 5,
+        "text": "用了两周，声音不大，办公室能用，做工扎实，没有钢板音。",
+        "date": "2026-08-08"
+      },
+      {
+        "id": "K05-r4",
+        "rating": 4,
+        "text": "用了两周，做工不错，按键有点晃。",
+        "date": "2026-08-22"
+      },
+      {
+        "id": "K05-r5",
+        "rating": 5,
+        "text": "第二次买了，做工不错，接收器很稳。",
+        "date": "2026-07-14"
+      },
+      {
+        "id": "K05-r6",
+        "rating": 5,
+        "text": "用了两周，做工不错，声音不大，办公室能用。",
+        "date": "2026-07-20"
+      },
+      {
+        "id": "K05-r7",
+        "rating": 5,
+        "text": "买来送人的，做工扎实，没有钢板音，打字手感不错。",
+        "date": "2026-07-13"
+      },
+      {
+        "id": "K05-r8",
+        "rating": 5,
+        "text": "对比了好几款，连接稳定，不掉线，做工扎实，没有钢板音。",
+        "date": "2026-07-02"
+      }
+    ]
+  },
+  {
+    "id": "K06",
+    "title": "达尔优 EK75",
+    "category": "机械键盘",
+    "brand": "达尔优",
+    "price": 259,
+    "detail_price": null,
+    "stock": 110,
+    "rating": 4.4,
+    "sales": 21000,
+    "seller": "达尔优官方旗舰店",
+    "seller_rating": 4.7,
+    "features": [
+      "热插拔"
+    ],
+    "updated_at": "2026-09-20",
+    "specs": {
+      "重量": "995g",
+      "长度": "355mm",
+      "键数": "87键"
+    },
+    "reviews": [
+      {
+        "id": "K06-r1",
+        "rating": 4,
+        "text": "第二次买了，做工一般，有钢板音，打字手感不错。",
+        "date": "2026-09-19"
+      },
+      {
+        "id": "K06-r2",
+        "rating": 4,
+        "text": "用了两周，做工一般，有钢板音，连接稳定，不掉线。",
+        "date": "2026-06-28"
+      },
+      {
+        "id": "K06-r3",
+        "rating": 4,
+        "text": "边缘有毛刺，打字手感不错。",
+        "date": "2026-06-24"
+      },
+      {
+        "id": "K06-r4",
+        "rating": 5,
+        "text": "第二次买了，很安静，打字手感不错。",
+        "date": "2026-09-11"
+      },
+      {
+        "id": "K06-r5",
+        "rating": 4,
+        "text": "第二次买了，做工一般，有钢板音，打字手感不错。",
+        "date": "2026-09-03"
+      },
+      {
+        "id": "K06-r6",
+        "rating": 4,
+        "text": "买来送人的，做工一般，有钢板音，声音不大，办公室能用。",
+        "date": "2026-06-22"
+      },
+      {
+        "id": "K06-r7",
+        "rating": 2,
+        "text": "对比了好几款，做工一般，有钢板音，无线偶尔掉线。",
+        "date": "2026-08-01"
+      },
+      {
+        "id": "K06-r8",
+        "rating": 4,
+        "text": "第二次买了，声音不大，办公室能用，做工一般，有钢板音。",
+        "date": "2026-07-30"
+      }
+    ]
+  },
+  {
+    "id": "K07",
+    "title": "樱桃 KC200 MX",
+    "category": "机械键盘",
+    "brand": "樱桃",
+    "price": 329,
+    "detail_price": null,
+    "stock": 95,
+    "rating": 4.5,
+    "sales": 15000,
+    "seller": "CHERRY 官方旗舰店",
+    "seller_rating": 4.8,
+    "features": [],
+    "updated_at": "2026-09-21",
+    "specs": {
+      "重量": "1.08kg",
+      "长度": "360mm",
+      "键数": "87键"
+    },
+    "reviews": [
+      {
+        "id": "K07-r1",
+        "rating": 4,
+        "text": "用了两周，做工一般，有钢板音，接收器很稳。",
+        "date": "2026-07-25"
+      },
+      {
+        "id": "K07-r2",
+        "rating": 4,
+        "text": "对比了好几款，手感很好，段落清楚，噪音大，晚上会吵到人。",
+        "date": "2026-09-01"
+      },
+      {
+        "id": "K07-r3",
+        "rating": 2,
+        "text": "做工一般，有钢板音，噪音大，晚上会吵到人。",
+        "date": "2026-07-28"
+      },
+      {
+        "id": "K07-r4",
+        "rating": 5,
+        "text": "用了两周，声音不大，办公室能用，做工不错。",
+        "date": "2026-07-27"
+      },
+      {
+        "id": "K07-r5",
+        "rating": 2,
+        "text": "对比了好几款，做工一般，有钢板音，手感一般，有点涩。",
+        "date": "2026-07-05"
+      },
+      {
+        "id": "K07-r6",
+        "rating": 5,
+        "text": "对比了好几款，很安静，做工扎实，没有钢板音。",
+        "date": "2026-09-06"
+      },
+      {
+        "id": "K07-r7",
+        "rating": 5,
+        "text": "第二次买了，做工不错，连接稳定，不掉线。",
+        "date": "2026-09-10"
+      },
+      {
+        "id": "K07-r8",
+        "rating": 5,
+        "text": "买来送人的，打字手感不错，连接稳定，不掉线。",
+        "date": "2026-08-25"
+      }
+    ]
+  }
 ]

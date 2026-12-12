@@ -84,6 +84,7 @@ def turn_entry(out: dict[str, Any], request_id: str, query: str) -> dict[str, An
         "user": query,
         "assistant": out.get("response", ""),
         "skill": out.get("skill"),
+        "skills": out.get("skills_used", []),
         "route": route,
         "deltas": summary.get("deltas", []),
         "constraints": out.get("constraints", {}),
@@ -105,7 +106,7 @@ def to_trajectories(log: SessionLog, thread_ids: Iterable[str] | None = None) ->
             out.append(
                 {
                     "thread_id": tid,
-                    "turns": [{k: e[k] for k in ("user", "skill", "tool_calls", "assistant", "route")} for e in turns],
+                    "turns": [{k: e.get(k) for k in ("user", "skill", "skills", "tool_calls", "assistant", "route")} for e in turns],
                 }
             )
     return out

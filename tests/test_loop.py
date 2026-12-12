@@ -86,7 +86,7 @@ def test_pre_tool_use_restores_dropped_hard_constraints():
 
 def test_show_products_gate_rejects_unverified_recommendations():
     out, model, _ = run([
-        [STATE, ("load_skill", {"name": "product_discovery"})],
+        [STATE, ("load_skill", {"name": "product_recommendation"})],
         [("show_products", {"product_ids": ["E12", "E13", "E01", "E03"]})],  # 超预算、缺货、被排除的小米、一个合格的
         "就这款",
     ])
@@ -97,7 +97,7 @@ def test_show_products_gate_rejects_unverified_recommendations():
 
 def test_stop_hook_rejects_made_up_price_then_model_fixes_it():
     script = [
-        [STATE, ("load_skill", {"name": "product_discovery"})],
+        [STATE, ("load_skill", {"name": "product_recommendation"})],
         [("show_products", {"product_ids": ["E03"]})],
         "推荐华为 FreeBuds 6i，只要 399 元！",  # 编造价格
         "推荐华为 FreeBuds 6i，499 元。",
@@ -111,7 +111,7 @@ def test_stop_hook_rejects_made_up_price_then_model_fixes_it():
 
 def test_stop_hook_gives_up_and_uses_safe_template():
     out, _, _ = run([
-        [STATE, ("load_skill", {"name": "product_discovery"})],
+        [STATE, ("load_skill", {"name": "product_recommendation"})],
         [("show_products", {"product_ids": ["E03"]})],
         "只要 399 元！",
         "真的只要 299 元！",  # 重写了一次还是编造
@@ -121,7 +121,7 @@ def test_stop_hook_gives_up_and_uses_safe_template():
 
 
 def test_max_steps_ends_with_safe_reply():
-    looping = [[("load_skill", {"name": "clarify_need"})]] * 50
+    looping = [[("load_skill", {"name": "product_discovery"})]] * 50
     out, model, _ = run(looping)
     assert len(model.requests) == SETTINGS.max_steps
     assert any(e["type"] == "hook" and e["hook"] == "MaxSteps" for e in out["trace"])
@@ -155,7 +155,7 @@ def test_tool_history_is_archived_and_cleared_after_the_turn():
     assert [m["role"] for m in out["messages"]] == ["user", "assistant"]  # 工具调用和结果移出了历史
     ref = out["context"]["tool_history_ref"]
     got = recall_context(agent.archive, Caller(user_id="u", thread_id="t"), ref_id=ref)
-    assert "search_products" in json.dumps(got, ensure_ascii=False)
+    assert "rank_products" in json.dumps(got, ensure_ascii=False)  # 归档里有这一轮的工具调用（太长时只取到后半段）
 
 
 def test_openai_model_wiring_with_fake_client():
@@ -302,8 +302,9 @@ def test_llm_detail_by_product_id_is_routed_as_detail():
     prev = agent.invoke({"user_id": "u", "query": "推荐跑鞋，800以内"}, cfg)
     last = prev["shown"][-1]
     agent.model = ScriptedModel([
-        [("update_shopping_state", {"ops": []}), ("load_skill", {"name": "product_detail"})],
-        [("get_product_detail", {"product_id": last})],
+        [("update_shopping_state", {"ops": []}), ("load_skill", {"name": "product_profiling"})],
+        [("get_product_detail", {"product_id": last}), ("get_price", {"product_id": last})],
+        [("load_skill", {"name": "product_filtering"})],
         [("verify_evidence", {"product_id": last, "constraints": {}})],
         "这款的详情如下。",
     ])
@@ -323,7 +324,7 @@ def test_switching_category_drops_previous_category_constraints():
 
 def test_show_products_tells_model_why_other_category_was_not_shown():
     out, model, _ = run([
-        [STATE, ("load_skill", {"name": "product_discovery"})],
+        [STATE, ("load_skill", {"name": "product_recommendation"})],
         [("show_products", {"product_ids": ["K04"]})],
         "好的",
     ])

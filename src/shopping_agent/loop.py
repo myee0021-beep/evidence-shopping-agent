@@ -35,9 +35,9 @@ from .evidence import fact_check
 from .model import RELAX_LABEL, RELAX_ORDER, Model, Parser, RulePolicy
 from .privacy import guard_reason
 from .render import GENERIC_ERROR_REPLY, classify_outcome, render_reply
-from .skills import LIBRARY, SKILLS, load_skills, skill_catalog
+from .skills import LIBRARY, SKILLS, SOP_HINT, load_skills, skill_catalog
 from .store import KVStore, SessionStore
-from .tools import REGISTRY, ToolCall, ToolContext, ToolHooks, _on_skill_loaded, skill_allowlist_hook
+from .tools import REGISTRY, ToolCall, ToolContext, ToolHooks, skill_allowlist_hook
 
 # 回复润色（比如交给 LLM 改写措辞）：输入模板回复和状态，输出新回复。改写后必须通过事实校验
 Rewriter = Callable[[str, dict[str, Any]], str]
@@ -62,13 +62,15 @@ SYSTEM_PROMPT = """你是一个基于证据做推荐的购物助手。
 - 同一步里互不依赖的工具调用（比如多个商品的详情）一起发起；
 - 商品库里只有这几个品类：蓝牙耳机、手机、跑鞋、机械键盘。写约束和检索时用这些标准名称。"""
 
-SKILL_RULE = "再用 load_skill 加载合适的 skill，按它的说明做；"
+SKILL_RULE = "再按需用 load_skill 加载 skill（加载后才能用它的工具），每一步看结果决定下一步；"
 # 裸工具消融：不能提 load_skill，否则模型会去调一个不存在的工具（第一次大模型评测里裸工具的“工具调用正确率 0%”就是这么来的）
-BARE_RULE = "然后直接用工具完成任务（找商品：检索 -> 详情 -> 核验 -> show_products 展示；问某一个或对比：详情 -> 核验 / 对比）；"
+BARE_RULE = ("然后直接用工具完成任务（找商品：检索 -> 详情 / 价格 / 库存 -> 核验 -> 评论 -> 排序 -> show_products 展示；"
+             "问某一个或对比：详情 / 价格 / 库存 -> 核验 -> 评论 / 对比）；")
 
 
 def system_prompt(skills: bool = True) -> str:
-    return SYSTEM_PROMPT.replace("{skill_rule}", SKILL_RULE if skills else BARE_RULE)
+    base = SYSTEM_PROMPT.replace("{skill_rule}", SKILL_RULE if skills else BARE_RULE)
+    return base + ("\n\n" + SOP_HINT if skills else "")
 
 PER_TURN = {
     "intent": None, "skill": None, "clarify_reason": None, "focus": [], "refs": [], "candidates": [],
@@ -76,7 +78,7 @@ PER_TURN = {
     "constraint_diff": {"added": {}, "changed": {}, "removed": []}, "deltas": [], "notes": [], "route": None,
     "route_hint": None, "shown_this_turn": False, "confidence": 0.0, "fallback_reason": None, "decision": None,
     "nearest": None, "nearest_candidates": [], "tools_called": [], "policy": None, "parser": None, "memory_hits": [],
-    "plan_results": [], "plan_constraints": {},
+    "plan_results": [], "plan_constraints": {}, "priced": [], "review_insight": {}, "ranking": {},
 }
 
 def pinned_state(state: dict[str, Any]) -> list[dict[str, Any]]:
@@ -103,7 +105,7 @@ def guard_hook(state: dict[str, Any], prompt: str) -> str | None:
 
     reason = guard_reason(prompt)
     if reason:
-        state.update(guard=reason, route="guard", skill="safety_guard", intent="guard")
+        state.update(guard=reason, route="guard", intent="guard")
         return GUARD_REPLY
     return None
 
@@ -152,10 +154,26 @@ def make_record_hook(catalog: Catalog, ablate: frozenset[str]):
                 if "evidence" in ablate:  # 消融：直接相信列表页的价格和库存
                     d = result["data"]
                     s["evidence"][args["product_id"]] = {
-                        "product_id": d["id"], "verified_price": d["price"], "list_price": d["price"], "in_stock": True,
+                        "product_id": d["id"], "verified_price": catalog[d["id"]].price, "list_price": catalog[d["id"]].price, "in_stock": True,
                         "seller": d["seller"], "seller_rating": d["seller_rating"], "features": d["features"],
                         "age_days": 0, "coverage": 1.0, "issues": [], "confidence": 1.0, "violations": [], "usable": True,
                     }
+        elif name in ("get_price", "get_stock"):
+            s["tool_errors"] += err
+            if ok and name == "get_price":
+                s["priced"].append(args["product_id"])
+        elif name == "get_reviews":
+            s["tool_errors"] += err
+            if ok:
+                d = result["data"]
+                s["review_insight"][args["product_id"]] = {
+                    "pros": d["pros"], "cons": d["cons"], "count": d["count"],
+                    "aspects": {a: st["positive_rate"] for a, st in d["aspects"].items()},
+                }
+        elif name == "rank_products":
+            s["tool_errors"] += err
+            if ok:
+                s["ranking"].update({x["id"]: x["reasons"] for x in result["data"]["ranked"]})  # 计划里每个品类各排一次，累加
         elif name == "verify_evidence":
             s["tool_errors"] += err
             if ok:
@@ -241,7 +259,7 @@ class AgentRuntime(Agent):
         registry = ToolRegistry()
         registry.tools.update({k: v for k, v in REGISTRY.tools.items() if k != "load_skill"})
         if library is not None:
-            register_load_skill(registry, library, on_load=_on_skill_loaded)
+            register_load_skill(registry, library)
 
         user = hooks or ToolHooks()
         ctx = ToolContext(
@@ -283,7 +301,7 @@ class AgentRuntime(Agent):
 
     def _classify(self, s: dict[str, Any], text: str) -> None:
         if s.get("route") == "guard" or s.get("blocked"):  # 入口门控拦下了（套话或自定义规则）
-            s.update(route="guard", skill=s.get("skill") or "safety_guard", intent="guard")
+            s.update(route="guard", intent="guard")
             return None
         s["route"], s["fallback_reason"] = classify_outcome(s)
         return None

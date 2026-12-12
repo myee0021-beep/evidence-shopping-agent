@@ -94,6 +94,9 @@ def register_load_skill(registry: ToolRegistry, library: SkillLibrary, on_load=N
         sk = library[a.name]
         s = require_session()
         s["skill"] = sk.name
+        s.setdefault("skills_used", [])
+        if sk.name not in s["skills_used"]:
+            s["skills_used"].append(sk.name)
         if on_load is not None:
             on_load(s, sk)
         return {"name": sk.name, "allowed_tools": list(sk.tools), "instructions": sk.instructions}

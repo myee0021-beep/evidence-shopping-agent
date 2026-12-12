@@ -64,10 +64,10 @@ delta 只描述变化，合并是确定的纯函数，可以单测；trace 里�
 | 条件（按顺序） | 路由 |
 | --- | --- |
 | UserPromptSubmit 钩子拦截 | `guard` |
-| skill 是 `clarify_need`，或没调任何商品工具 | `clarify` |
+| 没调任何商品工具（信息不够，直接追问） | `clarify` |
 | `show_products` 展示了商品 | `recommend`（前 3 个平均置信度 ≥ 0.75）/ `caveat` |
 | 对比：指代商品都有证据，`compare_products` 成功 | `compare` |
-| 追问：指代商品有证据 | `detail` |
+| 追问：没检索，只对上一轮展示过的商品拉了信息，且有证据 | `detail` |
 | 其他 | `fallback`（`service_unavailable` / `product_not_found` / `no_match_under_hard_constraints`） |
 
 Retry、Re-plan、Clarify 解决的是三类不同的问题：

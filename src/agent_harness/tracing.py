@@ -34,8 +34,9 @@ turn_var: contextvars.ContextVar[int] = contextvars.ContextVar("turn", default=0
 node_var: contextvars.ContextVar[str] = contextvars.ContextVar("node", default="-")
 skill_var: contextvars.ContextVar[str | None] = contextvars.ContextVar("skill", default=None)
 span_var: contextvars.ContextVar[str | None] = contextvars.ContextVar("span", default=None)
-# 当前 skill 允许调用的 tool；None 表示不限制（单测、离线脚本直接调 tool 的场景）
-allowed_tools_var: contextvars.ContextVar[frozenset[str] | None] = contextvars.ContextVar(
+# 当前 skill 允许调用的 tool；None 表示不限制（单测、离线脚本直接调 tool 的场景）。
+# 主循环放的是一个函数，调用时才算：同一步里先 load_skill 再调它的工具，按加载后的 skill 判断
+allowed_tools_var: contextvars.ContextVar[Any] = contextvars.ContextVar(
     "allowed_tools", default=None
 )
 

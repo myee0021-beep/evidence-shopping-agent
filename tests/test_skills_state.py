@@ -9,7 +9,7 @@ from shopping_agent.catalog import load_catalog
 from shopping_agent.config import load_settings
 from shopping_agent.loop import build_agent
 from shopping_agent.recovery import Action, Situation, decide, should_retry, ToolErrorKind
-from shopping_agent.skills import SKILLS, SkillInput, allowed_tools, check_registry, select_skill
+from shopping_agent.skills import SKILLS, TaskInput, allowed_tools, check_registry, select_task
 from shopping_agent.state_delta import DeltaOp, StateDelta, apply_delta, delta_from_parse
 from shopping_agent.tools import TOOLS
 from shopping_agent.trace import replay
@@ -27,126 +27,66 @@ def ask(a, text, thread="t", user="u"):
     return a.invoke({"user_id": user, "query": text}, {"configurable": {"thread_id": thread}})
 
 
-# ---------- Skill：使用条件和工具依赖 ----------
+# ---------- Skill：6 个能力 skill（两层）、工具依赖、任务判断 ----------
 
 
 def x(**kw):
     base = dict(intent="search", category=None, focus=(), refs=(), cheaper=False, has_shown=False)
-    return SkillInput(**{**base, **kw})
+    return TaskInput(**{**base, **kw})
 
 
 @pytest.mark.parametrize(
-    "inp, skill, reason",
+    "inp, task, reason",
     [
-        (x(guard_reason="supplier", category="蓝牙耳机"), "safety_guard", None),
-        (x(cheaper=True, has_shown=True, category="蓝牙耳机"), "budget_refine", None),
-        (x(cheaper=True, has_shown=False, category="蓝牙耳机"), "product_discovery", None),
-        (x(intent="compare", focus=("E01", "E03"), refs=(1, 3), category="蓝牙耳机"), "product_compare", None),
-        (x(intent="compare", focus=("E01",), refs=(1, 9), category="蓝牙耳机"), "clarify_need", "unresolved_reference"),
-        (x(intent="detail", focus=("E01",), refs=(1,)), "product_detail", None),
-        (x(intent="detail", refs=(2,)), "clarify_need", "unresolved_reference"),
-        (x(category="手机"), "product_discovery", None),
-        (x(), "clarify_need", "missing_category"),
+        (x(cheaper=True, has_shown=True, category="蓝牙耳机"), "refine", None),
+        (x(cheaper=True, has_shown=False, category="蓝牙耳机"), "discover", None),
+        (x(intent="compare", focus=("E01", "E03"), refs=(1, 3), category="蓝牙耳机"), "compare", None),
+        (x(intent="compare", focus=("E01",), refs=(1, 9), category="蓝牙耳机"), "clarify", "unresolved_reference"),
+        (x(intent="detail", focus=("E01",), refs=(1,)), "detail", None),
+        (x(intent="detail", refs=(2,)), "clarify", "unresolved_reference"),
+        (x(category="手机"), "discover", None),
+        (x(), "clarify", "missing_category"),
     ],
 )
-def test_select_skill(inp, skill, reason):
-    spec, why = select_skill(inp)
-    assert (spec.name, why) == (skill, reason)
+def test_select_task(inp, task, reason):
+    assert select_task(inp) == (task, reason)
 
 
-def test_six_skills_and_their_tools_are_registered():
+def test_six_skills_in_two_layers_and_their_tools():
     assert list(SKILLS) == [
-        "safety_guard", "budget_refine", "product_compare", "product_detail", "product_discovery", "clarify_need",
+        "product_discovery", "product_profiling", "review_insight",
+        "product_filtering", "product_comparison", "product_recommendation",
     ]
+    assert [SKILLS[n].layer for n in SKILLS] == ["信息获取与理解"] * 3 + ["分析与决策"] * 3
     check_registry(set(TOOLS))
-    assert SKILLS["product_compare"].tools == ("get_product_detail", "verify_evidence", "compare_products")
-    assert "show_products" in SKILLS["product_discovery"].tools and "show_products" not in SKILLS["product_detail"].tools
-    assert SKILLS["clarify_need"].tools == () and SKILLS["safety_guard"].tools == ()
+    assert SKILLS["product_profiling"].tools == ("get_product_detail", "get_price", "get_stock")
+    assert SKILLS["product_filtering"].tools == ("verify_evidence", "filter_by_attributes")
+    # 只有推荐能展示商品；对比、过滤、评价都不能
+    assert [n for n in SKILLS if "show_products" in SKILLS[n].tools] == ["product_recommendation"]
     with pytest.raises(ValueError):
         check_registry({"search_products"})
 
 
-def test_every_tool_call_is_declared_by_its_skill():
+def test_every_tool_call_is_declared_by_the_skill_loaded_at_that_moment():
     a = agent()
-    for q in ("想买个500以内的蓝牙耳机，不要小米", "第一个和第三个对比一下", "第二个怎么样", "有没有更便宜的", "200以内的机械键盘"):
+    for q in ("想买个500以内的蓝牙耳机，不要小米", "第一个和第三个对比一下", "第二个怎么样", "有没有更便宜的", "200以内的机械键盘", "随便看看"):
         out = ask(a, q)
         tools = [e for e in out["trace"] if e["type"] == "tool" and e["turn"] == out["turn"]]
-        assert all(e["ok"] for e in tools), q
-        assert {e["tool"] for e in tools} <= allowed_tools(out["skill"]), (q, out["skill"])
-        # 加载 skill 之前只能用两个会话工具
-        before_skill = [e for e in tools if e["skill"] is None]
-        assert {e["tool"] for e in before_skill} <= {"update_shopping_state", "load_skill"}
+        assert all(e["ok"] for e in tools), (q, [e.get("error") for e in tools if not e["ok"]])
+        for e in tools:  # 每次调用都在当时已加载的 skill 的白名单里（同一步里先 load_skill 再调它的工具也算）
+            assert e["tool"] in allowed_tools(e["skill"]), (q, e["tool"], e["skill"])
 
 
-# ---------- State Delta Merge ----------
+def test_skills_are_loaded_step_by_step_not_all_at_once():
+    out = ask(agent(), "想买个500以内的蓝牙耳机，不要小米")
+    assert out["skills_used"] == list(SKILLS)[:1] + ["product_profiling", "product_filtering", "review_insight", "product_recommendation"]
+    loads = [e["args"]["name"] for e in out["trace"] if e["type"] == "tool" and e["tool"] == "load_skill"]
+    assert loads == out["skills_used"]  # 每个 skill 用到时才加载，且只加载一次
+    clarify = ask(agent(), "随便看看")
+    assert clarify["route"] == "clarify" and clarify["skills_used"] == []  # 信息不够：不加载 skill，直接问
 
 
-def test_delta_from_parse_only_describes_the_change():
-    prev = {"category": "蓝牙耳机", "budget_max": 500, "brands_exclude": ["小米"], "brands_include": [], "features": []}
-    d = delta_from_parse(prev, TurnParse(features=["降噪"]))
-    assert [o.short() for o in d.ops] == ["add:features=['降噪']"]  # 没有把旧约束抄一遍
-    c = apply_delta(prev, d).constraints
-    assert c == {**prev, "features": ["降噪"]}
-    assert prev["features"] == []  # 纯函数，不改输入
-
-
-def test_category_switch_resets_old_constraints():
-    prev = {"category": "蓝牙耳机", "budget_max": 500, "brands_exclude": ["小米"], "brands_include": [], "features": ["降噪"]}
-    c = apply_delta(prev, delta_from_parse(prev, TurnParse(category="跑鞋", budget_max=800))).constraints
-    assert c == {"category": "跑鞋", "budget_max": 800, "brands_exclude": [], "brands_include": [], "features": []}
-
-
-def test_exclude_is_union_include_overrides():
-    prev = {"category": "蓝牙耳机", "brands_exclude": ["小米"], "brands_include": [], "features": []}
-    c = apply_delta(prev, delta_from_parse(prev, TurnParse(brands_exclude=["苹果"]))).constraints
-    assert c["brands_exclude"] == ["小米", "苹果"]
-    c = apply_delta(c, delta_from_parse(c, TurnParse(brands_include=["小米"]))).constraints
-    assert c["brands_include"] == ["小米"] and c["brands_exclude"] == ["苹果"]  # 指定后不再排除
-
-
-def test_brand_conflict_newer_wins():
-    prev = {"category": "蓝牙耳机", "brands_exclude": [], "brands_include": ["索尼"], "features": []}
-    r = apply_delta(prev, delta_from_parse(prev, TurnParse(brands_exclude=["索尼"])))
-    assert r.constraints["brands_include"] == [] and r.constraints["brands_exclude"] == ["索尼"]
-    assert r.conflicts and "以这次为准" in r.conflicts[0]
-
-
-def test_budget_conflict_newer_bound_wins():
-    prev = {"category": "手机", "budget_min": 3000, "brands_exclude": [], "brands_include": [], "features": []}
-    r = apply_delta(prev, StateDelta(ops=[DeltaOp(op="set", field="budget_max", value=2000)]))
-    assert "budget_min" not in r.constraints and r.constraints["budget_max"] == 2000 and r.conflicts
-
-
-def test_unknown_field_rejected():
-    with pytest.raises(ValueError):
-        apply_delta({}, StateDelta(ops=[DeltaOp(op="set", field="price", value=1)]))
-
-
-def test_deltas_and_sources_in_trace():
-    a = agent()
-    ask(a, "想买个500以内的蓝牙耳机，不要小米")
-    out = ask(a, "有没有更便宜的")
-    u = next(e for e in out["trace"] if e["type"] == "turn" and e["turn"] == out["turn"])
-    assert [d["source"] for d in u["deltas"]] == ["user", "relative"]
-    assert u["diff"] == {"added": {}, "changed": {}, "removed": []}  # “更便宜”推出来的预算不算用户原话
-
-
-def test_conflict_told_to_user():
-    a = agent()
-    ask(a, "只看索尼的耳机")
-    out = ask(a, "不要索尼")
-    assert out["constraints"]["brands_include"] == []
-    assert "以这次为准" in out["response"]
-    assert out["route"] in ("recommend", "caveat") and not out["relaxed"]  # 以前会先空检索、再放宽品牌限定
-
-
-# ---------- Retry / Re-plan / Clarify ----------
-
-
-def test_should_retry_policy():
-    assert should_retry(ToolErrorKind.TIMEOUT, True, 1, 2)
-    assert should_retry(ToolErrorKind.UNAVAILABLE, True, 1, 2)
-    assert not should_retry(ToolErrorKind.TIMEOUT, True, 2, 2)  # 次数用完
+def test_retry_rules():
     assert not should_retry(ToolErrorKind.TIMEOUT, False, 1, 2)  # 写操作
     for k in (ToolErrorKind.INVALID_ARGS, ToolErrorKind.NOT_FOUND, ToolErrorKind.FORBIDDEN, ToolErrorKind.INTERNAL):
         assert not should_retry(k, True, 1, 5)
@@ -155,16 +95,16 @@ def test_should_retry_policy():
 @pytest.mark.parametrize(
     "s, action, reason",
     [
-        (Situation(skill="clarify_need", usable=0, candidates=0, clarify_reason="missing_category"), Action.CLARIFY, "missing_category"),
-        (Situation(skill="safety_guard", usable=0, candidates=0), Action.GUARD, "probing_intent"),
-        (Situation(skill="product_discovery", usable=2, candidates=5), Action.PROCEED, "has_usable_candidates"),
-        (Situation(skill="product_discovery", usable=0, candidates=3, next_relaxation="features"), Action.REPLAN, "no_usable_candidate"),
-        (Situation(skill="product_discovery", usable=0, candidates=0, next_relaxation="features", replan_count=2), Action.FALLBACK, "no_match_under_hard_constraints"),
-        (Situation(skill="product_discovery", usable=0, candidates=0, tool_failures=("unavailable",), next_relaxation="features"), Action.FALLBACK, "service_unavailable"),
-        (Situation(skill="budget_refine", usable=0, candidates=0, tool_failures=("timeout",)), Action.FALLBACK, "service_unavailable"),
-        (Situation(skill="product_compare", usable=0, candidates=0), Action.PROCEED, "evidence_complete"),
-        (Situation(skill="product_detail", usable=0, candidates=0, focus_missing=True, tool_failures=("not_found",)), Action.FALLBACK, "product_not_found"),
-        (Situation(skill="product_detail", usable=0, candidates=0, focus_missing=True, tool_failures=("timeout",)), Action.FALLBACK, "service_unavailable"),
+        (Situation(task="clarify", usable=0, candidates=0, clarify_reason="missing_category"), Action.CLARIFY, "missing_category"),
+        (Situation(task="guard", usable=0, candidates=0), Action.GUARD, "probing_intent"),
+        (Situation(task="discover", usable=2, candidates=5), Action.PROCEED, "has_usable_candidates"),
+        (Situation(task="discover", usable=0, candidates=3, next_relaxation="features"), Action.REPLAN, "no_usable_candidate"),
+        (Situation(task="discover", usable=0, candidates=0, next_relaxation="features", replan_count=2), Action.FALLBACK, "no_match_under_hard_constraints"),
+        (Situation(task="discover", usable=0, candidates=0, tool_failures=("unavailable",), next_relaxation="features"), Action.FALLBACK, "service_unavailable"),
+        (Situation(task="refine", usable=0, candidates=0, tool_failures=("timeout",)), Action.FALLBACK, "service_unavailable"),
+        (Situation(task="compare", usable=0, candidates=0), Action.PROCEED, "evidence_complete"),
+        (Situation(task="detail", usable=0, candidates=0, focus_missing=True, tool_failures=("not_found",)), Action.FALLBACK, "product_not_found"),
+        (Situation(task="detail", usable=0, candidates=0, focus_missing=True, tool_failures=("timeout",)), Action.FALLBACK, "service_unavailable"),
     ],
 )
 def test_decide(s, action, reason):

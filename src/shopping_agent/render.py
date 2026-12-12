@@ -6,10 +6,10 @@ classify_outcome() 根据这一轮实际发生了什么（调了哪些工具、�
 | 条件（按顺序） | 路由 |
 | --- | --- |
 | UserPromptSubmit 钩子拦截了 | guard |
-| 选中的 skill 是 clarify_need，或者没调任何商品工具 | clarify |
+| 没调任何商品工具（信息不够，模型直接追问） | clarify |
 | show_products 展示出了商品 | recommend / caveat（看置信度） |
 | 对比：所有指代商品都有证据，且 compare_products 成功 | compare |
-| 追问：指代商品有证据 | detail |
+| 追问：没检索、只对上一轮展示过的商品拉了信息，且都有证据 | detail |
 | 其他 | fallback（区分服务故障、商品不存在、硬约束下没有商品） |
 """
 
@@ -21,17 +21,23 @@ from .catalog import Catalog
 from .evidence import describe_issues
 from .recovery import SERVICE_FAILURES, ToolErrorKind
 
-PRODUCT_TOOLS = frozenset({"search_products", "filter_by_attributes", "get_product_detail", "verify_evidence", "compare_products", "show_products"})
+PRODUCT_TOOLS = frozenset({
+    "search_products", "filter_by_attributes", "get_product_detail", "get_price", "get_stock", "get_reviews",
+    "verify_evidence", "compare_products", "rank_products", "show_products",
+})
 
 SERVICE_DOWN_REPLY = "商品服务暂时不可用（已自动重试），这次没能拿到可靠的商品信息。你的条件我已经记下了，稍后再问我一次就好。"
 GENERIC_ERROR_REPLY = "抱歉，系统暂时出了点问题，请稍后再试。"
 
 
-def card(i: int, pid: str, catalog: Catalog, ev: dict[str, Any]) -> list[str]:
+def card(i: int, pid: str, catalog: Catalog, ev: dict[str, Any], reasons: list[str] | None = None) -> list[str]:
     p = catalog[pid]
     out = [f"{i}. {p.title}｜{ev['verified_price']} 元｜评分 {p.rating}｜{p.seller}"]
     if p.features:
         out.append(f"   特性：{'、'.join(p.features)}")
+    extra = [r for r in reasons or [] if not r.startswith("评分")]  # 评分已经在第一行了
+    if extra:  # Product Recommendation 给的理由：评论好评率、比预算低多少、高频痛点
+        out.append(f"   理由：{'；'.join(extra)}")
     out += [f"   注意：{t}" for t in describe_issues(ev)]
     out.append(f"   {p.deep_link}")
     return out
@@ -42,7 +48,7 @@ def classify_outcome(s: dict[str, Any]) -> tuple[str, str | None]:
     if s.get("route") == "guard":
         return "guard", None
     called = set(s.get("tools_called", []))
-    if s.get("skill") == "clarify_need" or not (called & PRODUCT_TOOLS):
+    if not (called & PRODUCT_TOOLS):
         return "clarify", None
     if s.get("route_hint") in ("recommend", "caveat") and s.get("shown_this_turn"):
         return s["route_hint"], None
@@ -55,14 +61,14 @@ def classify_outcome(s: dict[str, Any]) -> tuple[str, str | None]:
         focus = [p for p in s.get("fetched", []) if p in prev]
     focus_ok = bool(focus) and all(p in evidence for p in focus)
     searched = "search_products" in called
-    if focus_ok and s.get("comparison") and (s.get("skill") == "product_compare" or "compare_products" in called):
+    if focus_ok and s.get("comparison") and "compare_products" in called:
         return "compare", None
-    if focus_ok and (s.get("skill") == "product_detail" or (not searched and s.get("skill") is None and len(focus) == 1)):
+    if focus_ok and not searched and (s.get("intent") == "detail" or s.get("intent") is None):
         return "detail", None
     kinds = [e["kind"] for e in s.get("tool_errors", [])]
     if any(ToolErrorKind(k) in SERVICE_FAILURES for k in kinds):
         return "fallback", "service_unavailable"
-    if s.get("skill") in ("product_compare", "product_detail"):
+    if s.get("intent") in ("compare", "detail"):
         return "fallback", "product_not_found"
     return "fallback", "no_match_under_hard_constraints"
 
@@ -94,10 +100,10 @@ def render_reply(s: dict[str, Any], catalog: Catalog) -> str:
                     lines.append("在你的条件下没有找到可以放心推荐的商品。" if r["reason"] != "service_unavailable" else SERVICE_DOWN_REPLY)
                 for pid in r["shown"]:
                     i += 1
-                    lines += card(i, pid, catalog, evidence[pid])
+                    lines += card(i, pid, catalog, evidence[pid], s.get("ranking", {}).get(pid))
         else:
             for i, pid in enumerate(s["shown"], 1):
-                lines += card(i, pid, catalog, evidence[pid])
+                lines += card(i, pid, catalog, evidence[pid], s.get("ranking", {}).get(pid))
     elif route == "compare":
         cmp = s["comparison"]
         lines.append("对比如下：")
@@ -105,6 +111,7 @@ def render_reply(s: dict[str, Any], catalog: Catalog) -> str:
             feats = "、".join(it["features"]) or "无"
             stock = "有货" if it["in_stock"] else "缺货"
             lines.append(f"- {it['title']}：{it['price']} 元｜评分 {it['rating']}｜{stock}｜特性：{feats}")
+        lines += [f"- {dim}：{v}" for dim, v in cmp.get("dimensions", {}).items()]
         lines.append(f"更便宜：{catalog[cmp['cheapest']].title}；评分更高：{catalog[cmp['best_rated']].title}")
     elif route == "detail":
         pid = s["focus"][0]
@@ -113,6 +120,13 @@ def render_reply(s: dict[str, Any], catalog: Catalog) -> str:
         lines.append(f"- 价格 {ev['verified_price']} 元，{'有货' if ev['in_stock'] else '缺货'}")
         lines.append(f"- 评分 {p.rating}，销量 {p.sales}，商家 {p.seller}（评分 {p.seller_rating or '暂无'}）")
         lines.append(f"- 特性：{'、'.join(p.features) or '无'}")
+        from .profiling import normalize_specs, spec_text
+
+        if p.specs:
+            lines.append("- 规格：" + "、".join(f"{k} {spec_text(v)}" for k, v in normalize_specs(p.specs).items()))
+        rv = s.get("review_insight", {}).get(pid)
+        if rv:
+            lines.append(f"- 评论（{rv['count']} 条）：优点 {'、'.join(rv['pros']) or '无明显'}；痛点 {'、'.join(rv['cons']) or '无明显'}")
         lines += [f"- 注意：{t}" for t in describe_issues(ev)]
         lines.append(f"- 链接：{p.deep_link}")
     elif reason == "service_unavailable":

@@ -221,7 +221,7 @@ def test_tool_spans_hang_off_step_span():
     assert {e["parent_span"] for e in tools} == {step["span"]}  # 并行子 Task 继承这一步的 span
     assert len({e["span"] for e in tools}) == len(tools)  # 兄弟调用各自的 span 互不覆盖
     assert {e["trace_id"] for e in turn} == {"req-1"}
-    assert {e["skill"] for e in tools} == {"product_discovery"}
+    assert {e["skill"] for e in tools if e["tool"] != "load_skill"} == {"product_profiling"}  # 同一步里先 load_skill(product_profiling) 再并发拉信息
 
 
 def test_ainvoke_matches_invoke():

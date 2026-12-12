@@ -33,14 +33,17 @@
 | 版本 | 硬约束满足 | 跨轮记忆 | 路由准确 | 单轮成功 | 端到端 pass@1 |
 | --- | --- | --- | --- | --- | --- |
 | 完整版 | 100% | 100% | 100% | 100% | 100% |
-| 去掉结构化状态（每轮只看这一句话） | 100% | 53% | 84% | 84% | 80% |
-| 去掉证据层（相信列表页价格和库存） | 92% | 100% | 97% | 75% | 60% |
-| 去掉重规划 | 100% | 100% | 97% | 97% | 95% |
+| 去掉结构化状态（每轮只看这一句话） | 100% | 53% | 85% | 85% | 81% |
+| 去掉证据层（相信列表页价格和库存） | 91% | 100% | 97% | 74% | 57% |
+| 去掉重规划 | 100% | 100% | 94% | 94% | 90% |
 | 去掉长期记忆 | 100% | 93% | 100% | 97% | 95% |
+| 去掉 skill（裸工具） | 100% | 100% | 100% | 100% | 100% |
 
 怎么读这张表：
-- **证据层**贡献最大：去掉后端到端从 100% 掉到 60%。列表价 489、详情价 529 的漫步者，缺货的索尼，都被推荐了出来；
+- **证据层**贡献最大：去掉后端到端从 100% 掉到 57%。列表价 489、详情价 529 的漫步者，缺货的索尼，都被推荐了出来；
 - **结构化状态**决定多轮：去掉后跨轮记忆召回只剩 53%，“有没有更便宜的”不知道是在哪个品类、多少预算的基础上；
+- **重规划**：加了按评价和性价比排序以后，首推更常是便宜的那款，“有没有更便宜的”锚点更低，更依赖放宽属性重找，所以去掉后从 95% 掉到 90%；
+- **skill** 在规则策略下没有差别：规则策略不读 SKILL.md 正文，skill 的作用要用大模型驱动才测得出来（见 Bad Case 5）；
 - 基础用例的满分是和规则一起写出来的，说明链路是通的，**不说明泛化能力**。口语难例上规则版端到端是 0%，见 Q5。
 
 > 回答思路：我负责的 skill、记忆和上下文这几块，都可以用消融来证明贡献：关掉一块，看哪些指标掉了多少。线上数字用你在 Shopee 真实测过的（97% / 92% / 88%），并且准备好三件事：评测集多大、怎么构造的、“成功”怎么定义。
@@ -68,7 +71,7 @@
 | --- | --- | --- |
 | 用户之间串数据 | 归档和记忆按 (tenant, user_id) 分命名空间；会话级记录只有同一会话能读；读不到和无权限返回同一个错误，不泄露别人的 ref 是否存在 | `test_recall_permissions` |
 | 敏感信息进长期记忆 | 跨会话的原话归档前脱敏：手机号、邮箱、身份证号、银行卡号 | `test_pii_redacted_before_long_term_archive` |
-| 套商业信息 / 系统提示词 / 他人信息 | 理解阶段识别（供应商、进货价、佣金、提示词、别人的订单……），直接走 safety_guard，不检索、不调任何 tool、不写记忆 | `test_guard_blocks_probing_intents` |
+| 套商业信息 / 系统提示词 / 他人信息 | 理解阶段识别（供应商、进货价、佣金、提示词、别人的订单……），入口门控直接拦下，不检索、不调任何 tool、不写记忆 | `test_guard_blocks_probing_intents` |
 | 模型编造或泄露数据 | 商品详情 tool 只返回白名单字段（没有成本价、供应商）；回复里的每个价格都必须是证据层核验过的，LLM 润色后对不上就退回模板 | `test_rewriter_with_wrong_price_falls_back_to_template` |
 
 **顺手修掉的问题**：兜底回复“最接近的是 X，Y 元”原来报的是列表价，违反了“只有详情价算数”的原则。改成先过证据层再报价，并且在事实校验里覆盖。
@@ -155,15 +158,18 @@
 **边界**：这些是这个仓库（个人项目）的实现。Shopee 项目里的真实接口、tool 数量、接入方式，
 只能讲你自己核实过的；不知道的平台模块就说“由其他团队负责，我的接入点是 ×××”，不要用这里的实现去补。
 
-## E1 Product Discovery 里到底有几个 tool？参数是什么？
+## E1 底层到底有几个 tool？参数是什么？
 
 **代码**：[`tools.py`](../src/shopping_agent/tools.py)，参数表见 [tools.md](tools.md)（由代码生成，测试保证一致），线上 `GET /v1/tools`。
 
 先给数字，再给参数，不要先讲 skill 怎么把模糊需求变成结构化条件：
 
-> 5 个。search_products 按品类、预算上下限、指定 / 排除品牌、属性检索，category 必填，limit 默认 5、最多 20；
-> get_product_detail 和 verify_evidence 都按 product_id，verify 额外带要复核的硬约束；compare_products 至少两个商品；
-> filter_by_attributes 按商品 ID 列表和属性过滤。5 个都是只读的，超时 2 秒，暂时性错误重试一次。
+> 9 个商品工具，按 skill 分组。Discovery 一个：search_products，按品类、预算上下限、指定 / 排除品牌、属性检索，
+> category 必填，limit 默认 5、最多 20。Profiling 三个：get_product_detail、get_price、get_stock，都按 product_id，
+> 详情是静态信息，价格和库存是实时的，拆开以后能在同一步里并发。Review Insight 一个：get_reviews，按 product_id，limit 默认 8。
+> Filtering 两个：verify_evidence（product_id + 要复核的硬约束）、filter_by_attributes。Comparison 一个：compare_products，至少两个商品。
+> Recommendation 一个：rank_products，传通过过滤的商品，可选用户在意的点。9 个都是只读的，超时 2 秒，暂时性错误重试一次。
+> 另外还有 4 个会话工具：update_shopping_state、load_skill、todo_write、show_products。
 
 ## E2 你们写的 Agent 怎么接入平台？SDK 还是 HTTP？
 
@@ -209,10 +215,23 @@ def apply_delta(prev: dict, ops: list[dict]) -> dict:
 
 ## E4 六个 skill 的使用条件和工具依赖
 
-**代码**：[`skills.py`](../src/shopping_agent/skills.py)，表格见 [skills.md](skills.md)。
+**代码**：[`skills.py`](../src/shopping_agent/skills.py)，表格和取舍见 [skills.md](skills.md)。
 
-按优先级：安全拦截 -> 相对约束（更便宜的）-> 商品对比 -> 单品追问 -> 商品发现 -> 需求澄清（兜底）。
-要能说出：tool 是一次下游调用，skill 是一类任务的流程；skill 的工具依赖不只是文档，网关会拒绝白名单之外的调用。
+两层：
+
+- 信息获取与理解：Product Discovery（需求 -> 约束 -> 召回，依赖 search_products）、Product Profiling（并行拉详情 / 实时价 / 库存，
+  单位归一化）、Review Insight（评论 -> 优点、高频痛点、原文出处，依赖 get_reviews）；
+- 分析与决策：Product Filtering（硬约束确定性过滤，依赖 verify_evidence、filter_by_attributes）、Product Comparison
+  （维度对齐，依赖 compare_products）、Product Recommendation（排序 + 理由 + 展示，依赖 rank_products、show_products）。
+
+整体是 ReAct，skill 按需加载，不是固定流水线：找商品一般是 发现 -> 信息 -> 过滤 -> 评价 -> 推荐，过滤完没有可推荐的就回到发现放宽条件；
+问某一个是 信息 -> 过滤 -> 评价；对比再加 Comparison。追问澄清不是 skill（不需要工具，模型直接问），安全拦截在入口门控。
+
+要能说出：
+- tool 是一次下游调用，skill 是一类事的 SOP + 能用的工具；skill 的工具依赖由网关强制，白名单外的调用会被拒绝；
+- Filtering 为什么是 skill 又写在代码里：过滤规则是确定性的，show_products 展示前会再核验一次，模型跳过这一步也推不出违规商品；
+- 过滤为什么在评价前面：只给通过过滤的商品拉评论，省调用；
+- Recommendation / Comparison 不自己拉评论，读 Review Insight 记在会话状态里的结果，skill 之间靠状态传结果、不互相调用。
 
 ## E5 Retry、Re-plan、Clarify 分别在什么条件下触发？
 

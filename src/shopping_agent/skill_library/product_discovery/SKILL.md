@@ -1,28 +1,19 @@
 ---
 name: product_discovery
-description: 用户要找商品、且已知品类时使用。按约束检索候选，核验证据后推荐；没有结果时放宽软约束重新检索。
-allowed-tools: search_products, get_product_detail, verify_evidence, show_products
+description: 第一层·信息获取。用户要找商品（或要“更便宜的”、换条件再找）时第一个用：把需求落成购物状态里的约束，召回候选商品。
+allowed-tools: search_products
 ---
 
 # 商品发现
 
-1. 用 `search_products` 检索候选，参数用购物状态里的约束（品类、预算、品牌、属性），`purpose` 用 `candidates`。
-2. 对每个候选调用 `get_product_detail`，可以在同一步里并行发起。
-3. 对拿到详情的候选调用 `verify_evidence`，`constraints` 传当前约束（去掉已放宽的软约束），同样可以并行。
-4. 根据结果决定下一步：
-   - 有 `usable` 的商品：按检索顺序取最多 3 个，调用 `show_products`。只有它展示的商品才算推荐。
-   - 本轮有工具重试后仍失败（timeout / unavailable / internal）：不要放宽约束，直接告诉用户服务暂时不可用。
-   - 工具都成功、但没有可推荐的商品：放宽一个软约束重新检索。先去掉 `features`，再去掉 `brands_include`，最多两次。
-     品类、预算、排除品牌是硬约束，不能放宽。
-   - 放宽不了：用 `purpose: nearest` 检索（不带预算上限），对价格最低的那个拉详情、核验，告诉用户最接近的选项和价格。
-5. 回复里的价格只能用核验过的详情价。放宽了什么要告诉用户。
+把用户的话变成结构化条件，再召回候选 SKU。
 
-## 一句话里有多个品类
+1. 约束已经由 `update_shopping_state` 写进购物状态（这一步在加载本 skill 之前做）。没有品类就不要检索，直接问用户想买什么。
+2. 调 `search_products`：品类、预算、品牌、属性都用购物状态里的值（已放宽的软约束不要再传），`purpose` 用 `candidates`。
+3. 有候选：加载 `product_profiling` 拉信息。
+4. 没有候选，或后面过滤完没有可推荐的：放宽一个**软约束**再检索——先去掉 `features`，再去掉 `brands_include`，最多两次；
+   品类、预算、排除品牌是硬约束，不能放宽。放宽了什么要告诉用户。
+5. 放宽不了：用 `purpose: nearest`（不带预算上限）找最接近的一个，照样拉信息、核验，告诉用户最接近的选项和它的实时价。
+6. 工具重试后仍失败（timeout / unavailable）：是服务问题，不是没有商品。不要放宽，直接如实告诉用户。
 
-比如“500 以内的降噪耳机，再来一把 300 以内的机械键盘”：
-
-1. 先用 `todo_write` 列计划，每个品类一项，第一项标 `in_progress`；
-2. 对每一项：`update_shopping_state` 切到这个品类和它自己的约束（预算不要串到别的品类）-> 检索 -> 详情 -> 核验 -> `show_products`；
-   `show_products` 只展示**当前**品类的商品，所以必须先切品类再展示；同一轮里多次展示会接着编号；
-3. 每做完一项就用 `todo_write` 标成 `completed`，再开始下一项；
-4. 最后的回复按品类分组，序号和展示的编号一致。
+“更便宜的”：先用 `update_shopping_state`（`source: relative`）把预算上限设成上一轮首推商品的实时价减 1，再按上面的步骤做。

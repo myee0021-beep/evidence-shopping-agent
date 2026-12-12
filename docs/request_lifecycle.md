@@ -60,24 +60,27 @@ sequenceDiagram
 
 ## 3. 主循环（`loop.py`）
 
-实际的 trace 回放（`python -m shopping_agent.trace` 的格式，参数有省略）：
+实际的 trace 回放（`python -m shopping_agent.trace` 的格式，参数和重复行有省略）。整体是 ReAct：每一步看上一步的结果再决定加载哪个 skill、调哪些工具；
+同一步里可以先 `load_skill` 再调它的工具（白名单按调用那一刻的 skill 判断），方括号里是这一步开始时的 skill：
 
 ```text
-  [t1] step 1  -> update_shopping_state、load_skill  (0.58ms)
-  [t1]   └─ update_shopping_state({"ops": [{"op": "set", "field": "category", "value": "蓝牙耳机"}, {"op": "set", "field": "budget_max", "value": 500}, {"op": "add", ...}]}) -> ok 0.16ms
-  [t1]   └─ load_skill({"name": "product_discovery"}) -> ok 0.05ms
-  [t1] step 2  [product_discovery] -> search_products  (0.09ms)
-  [t1]   └─ search_products({"brands_exclude": ["小米"], "category": "蓝牙耳机", "budget_max": 500, "limit": 5, ...}) -> ok 0.12ms
-  [t1] step 3  [product_discovery] -> get_product_detail ×5  (0.05ms)
-  [t1]   └─ get_product_detail({"product_id": "E03"}) -> ok 0.09ms
-  ...（E13、E04、E06、E12，同一步并行）
-  [t1] step 4  [product_discovery] -> verify_evidence ×5  (0.07ms)
-  [t1]   └─ verify_evidence({"product_id": "E03", "constraints": {...}}) -> ok 0.08ms
-  ...
-  [t1] step 5  [product_discovery] -> show_products  (0.06ms)
-  [t1]   └─ show_products({"product_ids": ["E03", "E04", "E06"]}) -> ok 0.97ms
-  [t1] step 6  [product_discovery] -> 最终回复  (0.06ms)
-  [t1] = turn 4.17ms {"skill": "product_discovery", "route": "recommend", "usable": ["E03", "E04", "E06"], "rejected": {"E13": ["out_of_stock"], "E12": ["over_budget"]}, "decision": {"action": "proceed", "reason": "has_usable_candidates"}, "fact_check": {"ok": true, "rewritten": false}}
+  [t1] step 1  -> update_shopping_state、load_skill
+  [t1]   └─ update_shopping_state({"ops": [set category=蓝牙耳机, set budget_max=500, add brands_exclude=[小米]]}) -> ok
+  [t1]   └─ load_skill({"name": "product_discovery"}) -> ok
+  [t1] step 2  [product_discovery] -> search_products
+  [t1]   └─ search_products({"category": "蓝牙耳机", "budget_max": 500, "brands_exclude": ["小米"], "limit": 5}) -> ok
+  [t1] step 3  [product_discovery] -> load_skill、(get_product_detail、get_price、get_stock) ×5
+  [t1]   └─ load_skill({"name": "product_profiling"}) -> ok
+  [t1]   └─ get_product_detail({"product_id": "E03"}) -> ok        ……15 个调用同一步并发
+  [t1] step 4  [product_profiling] -> load_skill、verify_evidence ×5
+  [t1]   └─ load_skill({"name": "product_filtering"}) -> ok
+  [t1]   └─ verify_evidence({"product_id": "E03", "constraints": {...}}) -> ok   ……E13 缺货、E12 超预算，被拒
+  [t1] step 5  [product_filtering] -> load_skill、get_reviews ×3          （只给通过过滤的 3 个拉评论）
+  [t1] step 6  [review_insight] -> load_skill、rank_products
+  [t1] step 7  [product_recommendation] -> show_products
+  [t1]   └─ show_products({"product_ids": ["E03", "E04", "E06"]}) -> ok
+  [t1] step 8  [product_recommendation] -> 最终回复
+  [t1] = turn 5.78ms {"skill": "product_recommendation", "route": "recommend", "usable": ["E03", "E04", "E06"], "rejected": {"E13": ["out_of_stock"], "E12": ["over_budget"]}, ...}
 ```
 
 ### 进循环之前
@@ -92,40 +95,38 @@ sequenceDiagram
 `set:category=蓝牙耳机`、`set:budget_max=500`、`add:brands_exclude=['小米']`。
 工具按 [state_delta.py](../src/shopping_agent/state_delta.py) 的规则合并进会话状态；新会话第一次出现品类，还会读长期画像预填。
 
-同一步调用 `load_skill(product_discovery)`：正文（操作说明）作为工具结果进入对话，可用工具从两个会话工具扩展到
-`search_products`、`get_product_detail`、`verify_evidence`、`show_products`。在这之前调商品工具会被 PreToolUse 钩子拒绝。
+同一步调用 `load_skill(product_discovery)`：正文（SOP）作为工具结果进入对话，可用工具从 3 个会话工具扩展出 `search_products`。
+在这之前调商品工具会被 PreToolUse 钩子拒绝。
 
-### 第 2 步：检索
+### 第 2 步：检索（Product Discovery）
 
 `search_products`。PreToolUse 的 `hard_constraint_hook` 会用会话状态把品类和排除品牌补回参数（模型漏传、传错都会被纠正）；
 PostToolUse 把 5 个候选记进会话状态，并比较参数和约束，记录这次检索放宽了哪些软约束。
 
-### 第 3、4 步：并行拉详情、核验证据
+### 第 3 步：并行拉信息（Product Profiling）
 
-模型在同一步里发起 5 个 `get_product_detail`，主循环用 `gather_limited`（`asyncio.gather` + 信号量）并行执行，
-结果按调用顺序追加。每个工具调用一个 span，parent 是这一步的 span：
+加载 `product_profiling`，同一步发起 5 × (`get_product_detail`、`get_price`、`get_stock`)。主循环按顺序分段执行：
+`load_skill` 是串行工具，先执行；后面 15 个并行工具成一批，用 `gather_limited`（`asyncio.gather` + 信号量，默认 8 个）并发。
+详情里的规格已经归一化（“0.23kg”“480分钟”变成 230g、8 小时）。每个工具调用一个 span，parent 是这一步的 span。
 
-```json
-{"trace_id": "req-demo-1", "turn": 1, "node": "step-3", "skill": "product_discovery", "type": "step", "step": 3,
- "span": "5de912f7", "tool_calls": ["get_product_detail", "get_product_detail", "get_product_detail", "get_product_detail", "get_product_detail"],
- "tools_ms": 0.53}
-{"trace_id": "req-demo-1", "turn": 1, "node": "step-3", "skill": "product_discovery", "type": "tool", "tool": "get_product_detail",
- "args": {"product_id": "E03"}, "ok": true, "error_kind": null, "attempts": 1, "latency_ms": 0.09, "span": "520d3bf1", "parent_span": "5de912f7"}
-```
+给下游模拟 30ms 时延时，拉信息这一步串行 p50 371ms，并发 62ms（15 个调用、8 个并发 = 两批）；
+整轮串行 524ms，并发 98ms（`python eval/run_perf.py --latency-ms 30`）。
 
-第 4 步同样并行 `verify_evidence`：E13 缺货、E12 详情价 529 超预算（列表价 489 只用于粗筛），被拒；E03、E04、E06 可用。
+### 第 4 步：过滤（Product Filtering）
 
-给详情服务模拟 30ms 时延时，串行 p50 154ms，并行 33ms（`python eval/run_perf.py --latency-ms 30`）。
+加载 `product_filtering`，并行 `verify_evidence`：E13 缺货、E12 实时价 529 超预算（列表价 489 只用于粗筛），被拒；E03、E04、E06 可用。
 
-### 第 5 步：决定下一步，展示
+规则策略调用 `recovery.decide()` 决定下一步：有可用商品、没有工具失败 -> 去看评价；
+本轮有工具重试后仍失败 -> 按“服务故障”兜底，而不是放宽约束（[Bad Case 1](bad_cases.md#bad-case-1)）；
+条件太严 -> 重新加载 `product_discovery`，去掉一个软约束回到检索。
 
-规则策略调用 `recovery.decide()`：有可用商品、没有工具失败 -> 继续。调用 `show_products`，
-它按会话约束**重新核验**一遍，只展示合格的，写展示快照（序号 -> 商品 ID、标题、核验价），给模型返回渲染好的商品卡片。
+### 第 5、6、7 步：评价、排序、展示（Review Insight、Product Recommendation）
 
-如果本轮有工具重试后仍失败，`decide()` 会走“服务故障”兜底，而不是放宽约束（[Bad Case 1](bad_cases.md#bad-case-1)）；
-如果条件太严，会去掉一个软约束回到第 2 步。
+只给通过过滤的 3 个商品拉评论（`get_reviews`），按方面统计好评 / 差评，记进会话状态；
+`rank_products` 读这些结果排序，给每个商品带数据的理由（“评论常夸连接、佩戴”“比预算低 60%”）；
+`show_products` 按会话约束**重新核验**一遍，只展示合格的，写展示快照（序号 -> 商品 ID、标题、核验价），返回渲染好的商品卡片。
 
-### 第 6 步：最终回复
+### 第 8 步：最终回复
 
 模型返回不带工具调用的文本，`Stop` 钩子检查回复里的每个价格都在证据里。通过，这一轮的循环结束。
 
@@ -158,8 +159,9 @@ PostToolUse 把 5 个候选记进会话状态，并比较参数和约束，记�
 }
 ```
 
-下一轮 SDK 自动带上 `thread_id`。“第一个和第三个对比一下”会加载 `product_compare`：
-拉两个商品的详情、核验、`compare_products`，结论（更便宜、评分更高）由工具算出来。
+下一轮 SDK 自动带上 `thread_id`。“第一个和第三个对比一下”依次加载 `product_profiling`（两个商品的详情、实时价、库存）、
+`product_filtering`（核验）、`review_insight`（评论）、`product_comparison`（`compare_products`），
+结论（更便宜、评分更高、各维度谁更好）由工具算出来。
 
 ## 5. 流式版本
 
@@ -185,8 +187,8 @@ Task 创建时复制 Context，所以主循环每一步、每次工具调用 `em
 ## 面试时怎么讲（1 分钟版）
 
 > 平台通过 HTTP 调 Agent 服务，服务层校验会话归属、同一会话加锁、request_id 幂等。
-> 编排是一个 pi / Claude Code 式的主循环：模型每一步看系统提示里的 skill 列表和购物状态，决定调哪些工具；
-> 第一步把这句话的约束变化写进状态、加载合适的 skill，比如商品发现；然后检索、同一步并行拉 5 个详情、并行核验，
-> 最后用 show_products 展示。确定性的保证不靠模型：PreToolUse 钩子限制 skill 只能用声明的工具、把硬约束补回检索参数；
+> 编排是一个 ReAct 主循环（参考 pi / Claude Code）：模型每一步看 skill 列表、购物状态和上一步的结果，决定加载哪个 skill、调哪些工具；
+> 找商品一般是：写约束、加载商品发现、检索；加载信息聚合，同一步并发拉详情、价格、库存；加载筛选，并行核验硬约束；
+> 只给通过的拉评论；排序给理由；最后用 show_products 展示。确定性的保证不靠模型：PreToolUse 钩子限制 skill 只能用声明的工具、把硬约束补回检索参数；
 > show_products 会按会话约束重新核验；Stop 钩子检查回复里的价格都核验过。默认用规则策略驱动这个循环，
 > 所以评测可复现；换成大模型是同一个循环。每一步和每次工具调用都有 span，挂在同一个 trace_id 下。

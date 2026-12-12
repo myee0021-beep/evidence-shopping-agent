@@ -22,8 +22,9 @@ from .catalog import Catalog
 from .config import Settings
 from .recovery import Action, Situation, decide
 from .render import render_reply
-from .skills import SkillInput, select_skill
+from .skills import TaskInput, select_task
 from .state_delta import apply_delta, delta_from_parse
+from .tools import CATEGORY_SCOPED
 from .understanding import TurnParse, rule_parse, split_subrequests
 
 # 软约束的放宽顺序：先放宽属性，再放宽指定品牌。预算、品类、排除品牌属于硬约束，从不放宽
@@ -44,18 +45,22 @@ def next_relaxation(s: dict[str, Any]) -> str | None:
 
 
 class RulePolicy:
-    """规则版导购策略。每一步看会话状态处在哪个阶段，返回这一步要调的工具（或最终回复）。
+    """规则版导购策略，按 ReAct 的方式工作：每一步看会话状态（上一步的工具结果已经由钩子记进来），决定这一步做什么。
 
-    一句话要了多个品类时进入计划模式（Plan）：先 todo_write 列出每个品类一项，再逐项跑商品发现，
-    每做完一项更新待办，最后按品类分组回复。
+    第一步判断任务类型（skills.select_task），之后每一步根据结果决定加载哪个 skill、调哪些工具。
+    找商品的典型过程（每一行是主循环的一步）：
 
-    商品发现的典型序列（每一行是主循环的一步）：
         update_shopping_state + load_skill(product_discovery)
         search_products
-        get_product_detail × N        （同一步并行）
-        verify_evidence × N           （同一步并行）
-        show_products                 （或：放宽一个软约束，回到 search_products）
+        load_skill(product_profiling) + get_product_detail / get_price / get_stock × N   （同一步并发）
+        load_skill(product_filtering) + verify_evidence × N
+        看结果：有可推荐的 -> load_skill(review_insight) + get_reviews × N
+                没有 -> 回到 product_discovery 放宽一个软约束重新检索（或找最接近的）
+        load_skill(product_recommendation) + rank_products
+        show_products
         最终回复（不带工具调用，主循环结束）
+
+    一句话要了多个品类时触发 Plan：先 todo_write 列出每个品类一项，逐项按上面的过程做，每做完一项更新待办。
     """
 
     name = "rules"
@@ -82,7 +87,17 @@ class RulePolicy:
             tool_calls=[ToolCallRequest(f"call_{s.get('turn', 0)}_{req.step}_{i}", n, a) for i, (n, a) in enumerate(calls)]
         )
 
-    # ---------- 阶段 ----------
+    def _load(self, s: dict, name: str) -> list:
+        """要用某个 skill 的工具之前先加载它（已经是当前 skill 就不用）。裸工具消融时不加载。"""
+        if "skills" in self.ablate or s.get("skill") == name:
+            return []
+        return [("load_skill", {"name": name})]  # 同一步里排在它后面的调用，按加载后的 skill 判断白名单
+
+    @staticmethod
+    def _profile_calls(pids: list[str]) -> list:
+        return [(t, {"product_id": pid}) for pid in pids for t in ("get_product_detail", "get_price", "get_stock")]
+
+    # ---------- 第一步：判断任务 ----------
 
     def _start(self, s: dict, p: dict) -> list:
         query = s["query"]
@@ -111,13 +126,15 @@ class RulePolicy:
         if parsed.intent == "compare" and not refs and len(shown) >= 2:
             refs = [1, 2]
         focus = [shown[r - 1] for r in refs if 1 <= r <= len(shown)]
-        spec, reason = select_skill(
-            SkillInput(parsed.intent, merged.get("category"), tuple(focus), tuple(refs), parsed.cheaper, bool(shown))
+        task, reason = select_task(
+            TaskInput(parsed.intent, merged.get("category"), tuple(focus), tuple(refs), parsed.cheaper, bool(shown))
         )
+        p["task"] = task
         s["refs"], s["clarify_reason"] = refs, reason
+        s["intent"] = {"discover": "search", "refine": "search"}.get(task, task)
         calls: list = [("update_shopping_state", {"ops": [o.model_dump() for o in user_delta.ops], "source": "user"})]
 
-        if spec.name == "budget_refine":
+        if task == "refine":
             anchor = focus[0] if focus else shown[0]
             snap = {it["id"]: it["price"] for it in s.get("shown_snapshot", {}).get("items", [])}
             price = snap.get(anchor, self.catalog[anchor].price)
@@ -131,14 +148,13 @@ class RulePolicy:
         if reason == "unresolved_reference":
             p["pending_notes"].append("没找到你指的是哪个商品")
         s["focus"] = focus
-        if "skills" in self.ablate:  # 裸工具：没有 load_skill，规则策略自己记下这一轮按哪类任务处理
-            s["skill"], s["intent"] = spec.name, spec.intent
-        else:
-            calls.append(("load_skill", {"name": spec.name}))
-        p["stage"] = {
-            "product_discovery": "search", "budget_refine": "search",
-            "product_compare": "focus_detail", "product_detail": "focus_detail",
-        }.get(spec.name, "final")
+        if task in ("discover", "refine"):
+            p["stage"] = "search"
+            return calls + self._load(s, "product_discovery")
+        if task in ("detail", "compare"):  # 问的是上一轮展示过的商品：直接拉信息
+            p["stage"] = "focus_filter"
+            return calls + self._load(s, "product_profiling") + self._profile_calls(focus)
+        p["stage"] = "final"  # 信息不够：不加载 skill，直接问
         return calls
 
     # ---------- 计划模式 ----------
@@ -159,27 +175,27 @@ class RulePolicy:
         ]
 
     def _start_plan(self, s: dict, p: dict, parts: list[TurnParse]) -> list:
-        s["refs"], s["clarify_reason"], s["focus"] = [], None, []
+        s["refs"], s["clarify_reason"], s["focus"], s["intent"] = [], None, [], "search"
+        p["task"] = "discover"
         p["plan"], p["idx"] = [x.model_dump() for x in parts], 0
         p["labels"] = [self._label(x) for x in parts]
-        calls: list = [("todo_write", {"items": self._todos(p, 0)})]
-        if "skills" in self.ablate:
-            s["skill"], s["intent"] = "product_discovery", "search"
-        else:
-            calls.append(("load_skill", {"name": "product_discovery"}))
-        p["stage"] = "plan_sub"
-        return calls
+        return [("todo_write", {"items": self._todos(p, 0)})] + self._plan_sub(s, p)
 
     def _plan_sub(self, s: dict, p: dict) -> list:
-        """开始计划里的下一项：清掉上一项的检索状态，写这个品类的约束。"""
+        """开始计划里的下一项：清掉上一项的检索状态，写这个品类的约束，直接检索。"""
         s.update(candidates=[], fetched=[], relaxed=[], replan_count=0, tool_errors=[], nearest=None,
                  nearest_candidates=[], decision=None)
         part = TurnParse(**p["plan"][p["idx"]])
         prev = {} if "state" in self.ablate else s.get("constraints", {})
         p["shown_before"] = len(s["shown"]) if s.get("shown_this_turn") else 0
-        p["stage"] = "search"
-        ops = [o.model_dump() for o in delta_from_parse(prev, part).ops]
-        return [("update_shopping_state", {"ops": ops, "source": "user"})]
+        delta = delta_from_parse(prev, part)
+        merged = apply_delta(prev, delta).constraints
+        if prev.get("category") and merged.get("category") != prev.get("category"):  # 和工具里的换品类规则一致
+            touched = {o.field for o in delta.ops}
+            merged = {k: ([] if isinstance(v, list) else None) if k in CATEGORY_SCOPED and k not in touched else v for k, v in merged.items()}
+        p["stage"] = "profile"
+        return ([("update_shopping_state", {"ops": [o.model_dump() for o in delta.ops], "source": "user"})]
+                + self._load(s, "product_discovery") + [("search_products", {**merged, "limit": self.settings.top_k})])
 
     def _plan_next(self, s: dict, p: dict) -> list:
         """计划里的一项做完了：记结果，更新待办，开始下一项或者结束。"""
@@ -198,33 +214,40 @@ class RulePolicy:
         return calls
 
     def _done(self, p: dict) -> str:
-        """商品发现做完以后去哪：计划模式回到计划，否则结束。"""
+        """一项商品发现做完以后去哪：计划模式回到计划，否则结束。"""
         return "plan_next" if "plan" in p else "final"
 
-    # ---------- 商品发现 ----------
+    # ---------- 找商品：每一步看上一步的结果 ----------
 
     def _search(self, s: dict, p: dict) -> list:
-        p["stage"] = "details"
+        p["stage"] = "profile"
         relax = (p.pop("relax"),) if "relax" in p else ()
-        return [("search_products", {**effective_constraints(s, relax), "limit": self.settings.top_k})]
+        return self._load(s, "product_discovery") + [("search_products", {**effective_constraints(s, relax), "limit": self.settings.top_k})]
 
-    def _details(self, s: dict, p: dict) -> list:
-        p["stage"] = "verify"
-        return [("get_product_detail", {"product_id": pid}) for pid in s.get("candidates", [])]
+    def _profile(self, s: dict, p: dict) -> list:
+        p["stage"] = "filter"
+        cands = s.get("candidates", [])
+        if not cands:  # 没有候选：直接去决定（放宽 / 最接近 / 兜底）
+            p["stage"] = "decide"
+            return []
+        return self._load(s, "product_profiling") + self._profile_calls(cands)
 
-    def _verify(self, s: dict, p: dict) -> list:
+    def _filter(self, s: dict, p: dict) -> list:
         p["stage"] = "decide"
         if "evidence" in self.ablate:
             return []
         eff = effective_constraints(s)
-        return [("verify_evidence", {"product_id": pid, "constraints": eff}) for pid in s.get("candidates", []) if pid in s.get("fetched", [])]
+        fetched = [pid for pid in s.get("candidates", []) if pid in s.get("fetched", [])]
+        if not fetched:
+            return []
+        return self._load(s, "product_filtering") + [("verify_evidence", {"product_id": pid, "constraints": eff}) for pid in fetched]
 
     def _decide(self, s: dict, p: dict) -> list:
         evidence = s.get("evidence", {})
         usable = [pid for pid in s.get("candidates", []) if evidence.get(pid, {}).get("usable")]
         d = decide(
             Situation(
-                skill=s.get("skill") or "product_discovery",
+                task=p.get("task", "discover"),
                 usable=len(usable),
                 candidates=len(s.get("candidates", [])),
                 tool_failures=tuple(e["kind"] for e in s.get("tool_errors", [])),
@@ -235,47 +258,64 @@ class RulePolicy:
         )
         s["decision"] = {"action": d.action.value, "reason": d.reason}
         if d.action is Action.PROCEED:
-            p["stage"] = self._done(p)
-            return [("show_products", {"product_ids": usable[: self.settings.show_k]})]
+            p["usable"] = usable
+            p["stage"] = "rank"
+            return self._load(s, "review_insight") + [("get_reviews", {"product_id": pid}) for pid in usable]
         if d.action is Action.REPLAN:
             p["stage"], p["relax"] = "search", d.detail["relax"]
             return []
         c = s.get("constraints", {})
         if d.reason != "service_unavailable" and c.get("category") and c.get("budget_max") is not None and "plan" not in p:
-            # 硬约束下没有商品：找忽略预算后最接近的一个，按详情价报价
-            p["stage"] = "nearest_detail"
+            # 硬约束下没有商品：找忽略预算后最接近的一个，按实时价报价
+            p["stage"] = "nearest_profile"
             args = {k: v for k, v in c.items() if k not in ("budget_max", "features", "brands_include")}
-            return [("search_products", {**args, "limit": 20, "purpose": "nearest"})]
+            return self._load(s, "product_discovery") + [("search_products", {**args, "limit": 20, "purpose": "nearest"})]
         p["stage"] = self._done(p)
         return []
 
-    def _nearest_detail(self, s: dict, p: dict) -> list:
+    def _rank(self, s: dict, p: dict) -> list:
+        p["stage"] = "show"
+        return self._load(s, "product_recommendation") + [("rank_products", {"product_ids": p["usable"]})]
+
+    def _show(self, s: dict, p: dict) -> list:
+        p["stage"] = self._done(p)
+        order = {pid: i for i, pid in enumerate(s.get("ranking", {}))}
+        ranked = sorted(p["usable"], key=lambda pid: order.get(pid, len(order)))
+        return [("show_products", {"product_ids": ranked[: self.settings.show_k]})]
+
+    def _nearest_profile(self, s: dict, p: dict) -> list:
         found = s.get("nearest_candidates", [])
         if not found:
             p["stage"] = "final"
             return []
         s["nearest"] = min(found, key=lambda pid: self.catalog[pid].price)
-        p["stage"] = "nearest_verify"
-        return [("get_product_detail", {"product_id": s["nearest"]})]
+        p["stage"] = "nearest_filter"
+        return self._load(s, "product_profiling") + self._profile_calls([s["nearest"]])
 
-    def _nearest_verify(self, s: dict, p: dict) -> list:
+    def _nearest_filter(self, s: dict, p: dict) -> list:
         p["stage"] = "final"
         if "evidence" in self.ablate or s["nearest"] not in s.get("fetched", []):
             return []
-        return [("verify_evidence", {"product_id": s["nearest"], "constraints": {}})]
+        return self._load(s, "product_filtering") + [("verify_evidence", {"product_id": s["nearest"], "constraints": {}})]
 
-    def _focus_detail(self, s: dict, p: dict) -> list:
-        p["stage"] = "focus_verify"
-        return [("get_product_detail", {"product_id": pid}) for pid in s["focus"]]
+    # ---------- 问某一个 / 对比 ----------
 
-    def _focus_verify(self, s: dict, p: dict) -> list:
-        p["stage"] = "compare" if s.get("skill") == "product_compare" else "final"
-        if "evidence" in self.ablate:
+    def _focus_filter(self, s: dict, p: dict) -> list:
+        p["stage"] = "focus_reviews"
+        fetched = [pid for pid in s["focus"] if pid in s.get("fetched", [])]
+        if "evidence" in self.ablate or not fetched:
             return []
-        return [("verify_evidence", {"product_id": pid, "constraints": {}}) for pid in s["focus"] if pid in s.get("fetched", [])]
+        return self._load(s, "product_filtering") + [("verify_evidence", {"product_id": pid, "constraints": {}}) for pid in fetched]
+
+    def _focus_reviews(self, s: dict, p: dict) -> list:
+        p["stage"] = "compare" if p.get("task") == "compare" else "final"
+        ok = [pid for pid in s["focus"] if pid in s.get("evidence", {})]
+        if not ok:
+            return []
+        return self._load(s, "review_insight") + [("get_reviews", {"product_id": pid}) for pid in ok]
 
     def _compare(self, s: dict, p: dict) -> list:
         p["stage"] = "final"
         if all(pid in s.get("evidence", {}) for pid in s["focus"]):
-            return [("compare_products", {"product_ids": s["focus"]})]
+            return self._load(s, "product_comparison") + [("compare_products", {"product_ids": s["focus"]})]
         return []
