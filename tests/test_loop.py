@@ -216,3 +216,64 @@ def test_openai_model_does_not_ask_for_brotli():
     assert out["response"] == "好的"
     assert "br" not in seen["accept-encoding"].split(", ") and "gzip" in seen["accept-encoding"]
 
+
+
+def test_llm_client_survives_sync_invoke_across_turns(monkeypatch):
+    """真实 SDK + 本地真实 HTTP 服务（keep-alive）。同步入口每轮一个新事件循环，
+    以前第 2 轮会复用上一个循环的连接，报 RuntimeError: Event loop is closed（实际遇到过）。"""
+    pytest.importorskip("openai")
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            body = json.dumps({"id": "x", "object": "chat.completion", "created": 0, "model": "m", "choices": [
+                {"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "想买哪类商品？"}}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    for k in ("NO_PROXY", "no_proxy"):
+        monkeypatch.setenv(k, "127.0.0.1,localhost")
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        m = OpenAIModel(api_key="sk-test", base_url=f"http://127.0.0.1:{srv.server_port}/v1", model="m")
+        agent = build_agent(CATALOG, SETTINGS, KVStore(), None, model=m)
+        for i in range(1, 4):
+            out = agent.invoke({"user_id": "u", "query": f"第{i}句"}, {"configurable": {"thread_id": "t"}})
+            turn = next(e for e in out["trace"] if e["type"] == "turn" and e["turn"] == i)
+            assert turn["status"] == "ok", turn.get("error")
+    finally:
+        srv.shutdown()
+
+
+def test_model_category_synonym_is_normalized():
+    """大模型把品类写成“耳机”，商品库里叫“蓝牙耳机”。以前检索一直为空，模型反复检索后兜底（实际遇到过）。"""
+    out, _, _ = run([
+        [("update_shopping_state", {"ops": [{"op": "set", "field": "category", "value": "耳机"},
+                                            {"op": "set", "field": "budget_max", "value": 500}]}),
+         ("load_skill", {"name": "product_discovery"})],
+        [("search_products", {"category": "耳机", "budget_max": 500})],
+        "好的",
+    ], query="500以内的耳机")
+    assert out["constraints"]["category"] == "蓝牙耳机" and out["candidates"]
+
+
+def test_unknown_category_is_an_error_the_model_can_fix():
+    out, model, _ = run([
+        [("update_shopping_state", {"ops": [{"op": "set", "field": "category", "value": "电视"}]})],
+        [("update_shopping_state", {"ops": [{"op": "set", "field": "category", "value": "手机"}]})],
+        "想要什么价位的手机？",
+    ], query="看看电视")
+    first = tool_results(model, 2)[-1]["content"]
+    assert first.startswith("[not_found]") and "蓝牙耳机、手机、跑鞋、机械键盘" in first
+    assert out["constraints"]["category"] == "手机"

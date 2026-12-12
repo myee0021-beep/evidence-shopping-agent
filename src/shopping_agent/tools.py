@@ -315,7 +315,12 @@ class SearchArgs(BaseModel):
     to_content=lambda ids: f"找到 {len(ids)} 个候选：{'、'.join(ids)}" if ids else "没有符合条件的候选",
 )
 def search_products(a: SearchArgs, ctx: ToolContext) -> list[str]:
-    return retrieval.search(ctx.catalog, a.model_dump(exclude={"limit", "purpose"}), a.limit)
+    from .understanding import CATEGORIES, normalize_category
+
+    category = normalize_category(a.category)
+    if category is None:  # 不认识的品类：报错并给出可选值，让模型自己改，而不是静默返回空
+        raise LookupError(f"未知品类「{a.category}」，可选：{'、'.join(CATEGORIES)}")
+    return retrieval.search(ctx.catalog, {**a.model_dump(exclude={"limit", "purpose"}), "category": category}, a.limit)
 
 
 class FilterArgs(BaseModel):
@@ -441,8 +446,14 @@ class UpdateStateArgs(BaseModel):
 )
 def update_shopping_state(a: UpdateStateArgs, ctx: ToolContext) -> dict[str, Any]:
     from .state_delta import DeltaOp, StateDelta, apply_delta
-    from .understanding import diff_constraints
+    from .understanding import CATEGORIES, diff_constraints, normalize_category
 
+    for o in a.ops:  # 品类规范成商品库里的标准名；认不出来就整次更新作废，让模型改
+        if o.get("field") == "category" and o.get("op") == "set":
+            canon = normalize_category(o.get("value"))
+            if canon is None:
+                raise LookupError(f"未知品类「{o.get('value')}」，可选：{'、'.join(CATEGORIES)}")
+            o["value"] = canon
     s = _session()
     # 消融“结构化状态”：不继承跨轮约束，每轮只看这一句话
     prev = {} if "state" in ctx.env.get("ablate", ()) else s.get("constraints", {})

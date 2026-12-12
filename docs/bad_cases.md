@@ -161,3 +161,27 @@ user messages kept: ['500以内的蓝牙耳机']      # “不要小米”这一
 
 见 [interview_followups.md 的 Q1](interview_followups.md#q1-改了一个策略怎么保证整体是正向的没引入新问题)：
 关掉证据层后硬约束满足率仍然是 100%，因为评测在用 Agent 自己的证据记录判断是否超预算。改成用商品库里的真实详情价后是 92%。
+
+---
+
+<a id="bad-case-4"></a>
+## Bad Case 4：第一次用大模型（DeepSeek）驱动主循环，评测几乎全挂，但没有一个是模型的错
+
+**现象**：`python eval/run_eval.py --model llm --k 3` 在常规用例上端到端 5%，口语难例 0%，所有失败都被归成“路由错误”。
+
+**怎么发现的**：评测会把失败轮次的完整 trace 写进 `eval/results/<用例集>/failed_traces.jsonl`。逐条看 `type=turn` 记录的 `error`，
+90 次失败全是同一个异常，主循环连第一步都没走完。之后又连续暴露了三个问题，一个接一个修：
+
+| 顺序 | 报错 / 现象 | 根因 | 改动 | 回归测试 |
+| --- | --- | --- | --- | --- |
+| 0 | 异常被算成“路由错误” | 归因先看评测失败项（`route=...`），没先看这一轮是不是已经崩了 | 主循环出错的轮次归为 `exception@loop`；trace 记录报错堆栈最内层 8 帧；评测输出 `loop_errors` | `trace.attribute` 的单测 |
+| 1 | `TypeError: process() takes no keyword arguments`，每轮都报 | 服务端用 brotli 压缩响应；openai 3.x 底层的 httpx2 按新版 brotli 的接口解压，用户环境（conda base）是旧版 brotli 1.1.0 | 请求头只声明 `gzip, deflate`，不让服务端用 brotli | `test_openai_model_does_not_ask_for_brotli`（在装了 brotli 1.1.0 的环境里也跑过） |
+| 2 | `RuntimeError: Event loop is closed`，时好时坏（57 次失败里 42 次） | 同步入口每轮 `asyncio.run` 开一个新循环、跑完就关；大模型客户端跨轮复用，连接池里的连接属于上一个已关闭的循环 | 客户端按事件循环创建，循环变了就新建 | `test_llm_client_survives_sync_invoke_across_turns`（本地真实 HTTP 服务 + keep-alive） |
+| 3 | 剩下的 15 次失败全是“推荐 -> 兜底”：模型反复检索 3～5 次后说没有商品 | 模型把品类写成“耳机”，商品库里叫“蓝牙耳机”，检索永远为空。规则解析器有同义词表，大模型不知道合法品类有哪些 | 系统提示列出合法品类；`update_shopping_state` 和 `search_products` 把同义词规范成标准品类；不认识的品类返回 `not_found` 并附上可选值 | `test_model_category_synonym_is_normalized`、`test_unknown_category_is_an_error_the_model_can_fix` |
+
+每个回归测试都先在修复前的代码上确认会失败。
+
+**经验**：
+- 规则策略驱动时这四个问题一个都暴露不出来：规则不联网、不复用客户端、同义词表在解析器里。**换驱动方式，等于换了一批失败路径**，要真跑一遍；
+- 评测要能区分“模型答错”和“系统出错”，否则会对模型下错误结论；
+- 给模型用的工具，参数取值要么写进 schema / 系统提示，要么在工具里规范化，**认不出来就报错并给出可选值**，不能静默返回空。

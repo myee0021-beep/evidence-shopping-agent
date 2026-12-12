@@ -21,6 +21,23 @@ CATEGORIES: dict[str, tuple[str, ...]] = {
     "机械键盘": ("键盘",),
 }
 
+def normalize_category(text: str | None) -> str | None:
+    """把品类说法规范成商品库里的标准品类：“耳机” -> “蓝牙耳机”。认不出来返回 None。
+
+    规则解析器靠 CATEGORIES 的同义词自然得到标准品类；大模型驱动时模型可能直接写“耳机”，
+    不规范的话检索永远为空（实际遇到过：模型反复检索 5 次后兜底说没有商品）。
+    """
+    if not text:
+        return None
+    low = text.strip().lower()
+    if low in CATEGORIES:
+        return low
+    for cat, kws in CATEGORIES.items():
+        if cat in low or any(k in low for k in kws):
+            return cat
+    return None
+
+
 BRANDS: dict[str, tuple[str, ...]] = {
     "小米": ("小米", "红米", "redmi", "xiaomi"),
     "华为": ("华为", "huawei"),

@@ -12,6 +12,7 @@ RulePolicy 相当于 pi 测试里用的“假模型”，区别是它不是写�
 
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import dataclass, field
 from typing import Any, Callable, Protocol
@@ -259,17 +260,38 @@ class OpenAIModel:
         client: Any = None,
         http_client: Any = None,
     ):
-        if client is None:
+        # 传了 client / http_client 就一直用它；否则按事件循环创建（见 _client_for_loop）
+        self._fixed = client
+        self._http_client = http_client
+        self._api_key, self._base_url = api_key, base_url
+        self._client: Any = None
+        self._client_loop: Any = None
+        self.model = model
+        self.name = f"openai:{model}"
+
+    def _client_for_loop(self) -> Any:
+        """每个事件循环一个客户端。
+
+        同步入口 agent.invoke() 每轮用 asyncio.run 开一个新循环、跑完关掉。客户端的连接池里留着的连接
+        属于上一个已经关掉的循环，下一轮复用就报 RuntimeError: Event loop is closed（实际遇到过，
+        评测里时好时坏）。HTTP 服务走 ainvoke，一直在同一个循环里，连接照常复用。
+        """
+        if self._fixed is not None:
+            return self._fixed
+        loop = asyncio.get_running_loop()
+        if self._client is None or self._client_loop is not loop:
             from openai import AsyncOpenAI  # 可选依赖
 
-            kw = {"http_client": http_client} if http_client is not None else {}
-            client = AsyncOpenAI(api_key=api_key, base_url=base_url, default_headers=self.DEFAULT_HEADERS, **kw)
-        self.client, self.model = client, model
-        self.name = f"openai:{model}"
+            kw = {"http_client": self._http_client} if self._http_client is not None else {}
+            self._client = AsyncOpenAI(
+                api_key=self._api_key, base_url=self._base_url, default_headers=self.DEFAULT_HEADERS, **kw
+            )
+            self._client_loop = loop
+        return self._client
 
     async def complete(self, req: ModelRequest) -> AssistantMessage:
         messages = [{"role": "system", "content": req.system}] + [_to_api(m) for m in req.messages]
-        resp = await self.client.chat.completions.create(
+        resp = await self._client_for_loop().chat.completions.create(
             model=self.model, messages=messages, tools=req.tools, temperature=0
         )
         msg = resp.choices[0].message
