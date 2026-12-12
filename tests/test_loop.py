@@ -277,3 +277,15 @@ def test_unknown_category_is_an_error_the_model_can_fix():
     first = tool_results(model, 2)[-1]["content"]
     assert first.startswith("[not_found]") and "蓝牙耳机、手机、跑鞋、机械键盘" in first
     assert out["constraints"]["category"] == "手机"
+
+
+def test_placeholder_api_key_fails_fast():
+    import pytest
+
+    from shopping_agent.cli import check_api_key
+
+    with pytest.raises(SystemExit, match="非 ASCII"):
+        check_api_key("你的新key")
+    with pytest.raises(SystemExit):
+        check_api_key("sk-abc def")
+    assert check_api_key("sk-abc123") == "sk-abc123"

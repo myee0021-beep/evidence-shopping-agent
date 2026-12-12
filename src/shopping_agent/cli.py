@@ -28,13 +28,23 @@ from .store import KVStore
 from .trace import replay
 
 
+def check_api_key(key: str) -> str:
+    """HTTP 头只能是 ASCII：key 里有中文，多半是把占位符（“你的新key”）原样粘进去了。尽早报清楚，别跑完一整套评测才发现。"""
+    if not key.isascii() or any(c.isspace() for c in key):
+        raise SystemExit(
+            "LLM_API_KEY 里有中文、空格或其他非 ASCII 字符（现在是 "
+            f"{key[:3]}…，共 {len(key)} 个字符）。请换成真实的 key，例如 export LLM_API_KEY=\"sk-...\""
+        )
+    return key
+
+
 def make_parser(settings):
     """规则策略里的需求理解：配了 API key 就用 LLM 解析器，失败时回退规则。"""
     if not settings.llm_api_key:
         return None
     from .llm import LLMParser
 
-    return LLMParser(settings.llm_api_key, settings.llm_base_url, settings.llm_model)
+    return LLMParser(check_api_key(settings.llm_api_key), settings.llm_base_url, settings.llm_model)
 
 
 def make_summarizer(settings):
@@ -53,7 +63,7 @@ def make_model(settings):
         return None
     from .model import OpenAIModel
 
-    return OpenAIModel(settings.llm_api_key, settings.llm_base_url, settings.llm_model)
+    return OpenAIModel(check_api_key(settings.llm_api_key), settings.llm_base_url, settings.llm_model)
 
 
 def main() -> None:

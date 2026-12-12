@@ -217,6 +217,11 @@ def run(args) -> dict:
                 if shown:
                     prev_top_price = true_price(catalog[shown[0]])
             case_runs[case["id"]].append(case_ok)
+            # 前 3 个用例的每一轮都是主循环异常：环境 / 接口问题，继续跑只是浪费时间和钱
+            if model is not None and run_idx == 0 and len(case_runs) == 3 and len(failed) == len(m["turn_success"]):
+                errs = {e.get("error", "") for f in failed for e in f["trace"] if e["type"] == "turn" and e.get("status") == "error"}
+                if errs and all(f["attribution"] == "exception@loop" for f in failed):
+                    raise SystemExit("前 3 个用例每一轮都报错，停止评测。错误：\n  " + "\n  ".join(sorted(errs)))
 
     summary = {
         "case_file": args.cases,
