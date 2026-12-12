@@ -229,6 +229,10 @@ def run(args) -> dict:
             "llm_usage": dict(getattr(parser, "usage", {}) or {}),
         },
         "failures_by_stage": dict(_count(f["attribution"] for f in failed)),
+        # 主循环异常：按错误信息去重计数，直接告诉你是不是环境 / 接口问题，而不是模型能力问题
+        "loop_errors": dict(_count(
+            e.get("error", "") for f in failed for e in f["trace"] if e["type"] == "turn" and e.get("status") == "error"
+        )),
     }
 
     stem = Path(args.cases).stem + (f"__no_{'_'.join(sorted(ablate))}" if ablate else "")

@@ -59,6 +59,9 @@ FAILURE_STAGE = (
 
 def attribute(trace: list[dict[str, Any]], turn: int, failures: list[str] | None = None) -> str:
     """错误归因：先看评测失败项指向哪个阶段，再看轨迹里第一个“看起来不对”的地方。"""
+    # 模型或循环本身出错时，后面的“路由不对”“约束不对”都是它的结果，归到异常
+    if any(e["type"] == "turn" and e.get("status") == "error" for e in turn_events(trace, turn)):
+        return "exception@loop"
     for f in failures or []:
         for prefix, stage in FAILURE_STAGE:
             if f.startswith(prefix) or prefix in f:

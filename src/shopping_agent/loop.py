@@ -26,6 +26,7 @@ from __future__ import annotations
 import inspect
 import json
 import time
+import traceback
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -290,6 +291,7 @@ class AgentRuntime:
                         text = await self._loop(s, events)
                     except Exception as e:  # noqa: BLE001 - 模型或循环本身出错：安全兜底，记 trace
                         status, error = "error", f"{type(e).__name__}: {e}"
+                        s["error_traceback"] = traceback.format_exc(limit=-8)  # 最内层 8 帧，排查第三方库的问题
                         text = GENERIC_ERROR_REPLY
                         s["messages"].append({"role": "assistant", "content": text})
                     route, reason = classify_outcome(s)
@@ -311,6 +313,7 @@ class AgentRuntime:
                     "route": s["route"], "fallback_reason": s["fallback_reason"], "confidence": s["confidence"],
                     "fact_check": check, "steps": sum(1 for e in events if e["type"] == "step"),
                     "memory": memory, "context": ctx_stats, "memory_hits": s["memory_hits"], "guard": s.get("guard"),
+                    **({"traceback": s.pop("error_traceback")} if s.get("error_traceback") else {}),
                 })
         finally:
             tracing.session_var.reset(token)
