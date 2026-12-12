@@ -23,7 +23,14 @@ class Settings:
     max_stop_retries: int = 1  # Stop 钩子拦下回复后，最多让模型重写几次
     agent_model: str = "rules"
     # 一轮结束后清理这一轮的工具调用和结果（先归档到 L0，可用 recall_context 取回），参考 Claude Code 的工具结果清理
-    clear_tool_history: bool = True  # rules：规则策略驱动主循环；llm：大模型驱动（需要 LLM_API_KEY）
+    clear_tool_history: bool = True
+    todo_nag_every: int = 3  # 有没做完的待办、模型连续几步没更新时，往工具结果里塞一条提醒
+    memory_dir: str | None = None  # 用户层、会话层记忆文件的落盘目录；不设只存内存
+
+    @property
+    def parallel_tools(self) -> bool:
+        """通用 harness 用的名字：同一步里的工具调用能不能并行。"""
+        return self.parallel_evidence  # rules：规则策略驱动主循环；llm：大模型驱动（需要 LLM_API_KEY）
     min_confidence: float = 0.75  # 低于该值走“带提示推荐”
     # 上下文预算：固定注入（状态）+ 对话历史超过 budget × 0.8 就压缩，压到约 budget × 0.4
     context_budget_tokens: int = 2000
@@ -47,6 +54,7 @@ def load_settings() -> Settings:
         redis_url=os.getenv("REDIS_URL") or None,
         session_dir=os.getenv("SESSION_DIR") or None,
         agent_model=os.getenv("AGENT_MODEL", "rules"),
+        memory_dir=os.getenv("MEMORY_DIR") or None,
         llm_api_key=os.getenv("LLM_API_KEY") or None,
         llm_base_url=os.getenv("LLM_BASE_URL") or None,
         llm_model=os.getenv("LLM_MODEL", "qwen-plus"),

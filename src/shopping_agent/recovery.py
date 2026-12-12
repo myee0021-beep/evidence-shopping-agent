@@ -21,38 +21,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 
-class ToolErrorKind(str, Enum):
-    INVALID_ARGS = "invalid_args"  # 参数不合法。重试也一样；LLM 编排时把错误回传给模型改参数
-    NOT_FOUND = "not_found"  # 业务错误（商品不存在）。重试也一样
-    TIMEOUT = "timeout"  # 下游超时。只读 tool 可以重试
-    UNAVAILABLE = "unavailable"  # 连接失败、限流、5xx。只读 tool 可以重试
-    FORBIDDEN = "forbidden"  # 当前 skill 没有声明这个 tool。编排 bug，不调用
-    UNKNOWN_TOOL = "unknown_tool"
-    INTERNAL = "internal"  # 其他异常，多半是代码 bug，重试结果一样
-
-
-RETRYABLE = frozenset({ToolErrorKind.TIMEOUT, ToolErrorKind.UNAVAILABLE})
-# 这些失败说明“服务有问题”，而不是“没有符合条件的商品”
-SERVICE_FAILURES = frozenset({ToolErrorKind.TIMEOUT, ToolErrorKind.UNAVAILABLE, ToolErrorKind.INTERNAL})
-
-
-def should_retry(kind: ToolErrorKind, idempotent: bool, attempt: int, max_attempts: int) -> bool:
-    """tool 层的重试判断：只有暂时性错误、只有只读 tool、次数没用完才重试。
-
-    加购、下单这类写操作即使超时也不自动重试：超时不代表没执行，重试可能重复下单。
-    """
-    return kind in RETRYABLE and idempotent and attempt < max_attempts
-
-
-def backoff_ms(attempt: int, base_ms: float, cap_ms: float = 500.0, jitter: float = 0.5) -> float:
-    """指数退避 + 抖动：第 n 次重试前等 base × 2^(n-1)，封顶 cap，再乘 [1 - jitter, 1] 的随机系数。
-
-    抖动是为了避免下游恢复的瞬间，所有调用方同时重试又把它打挂。
-    """
-    import random
-
-    raw = min(cap_ms, base_ms * (2 ** (attempt - 1)))
-    return raw * (1 - jitter * random.random())
+# 工具失败的分类和重试规则是所有领域共用的，放在通用 harness 里
+from agent_harness.errors import RETRYABLE, SERVICE_FAILURES, ToolErrorKind, backoff_ms, should_retry  # noqa: E402,F401
 
 
 class Action(str, Enum):

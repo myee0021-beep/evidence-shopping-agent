@@ -108,13 +108,13 @@ def test_profile_memory_across_threads():
     assert out["constraints"]["brands_exclude"] == []
 
 
-def test_node_exception_is_contained(monkeypatch):
-    import shopping_agent.loop as h
+def test_loop_exception_is_contained(monkeypatch):
+    import agent_harness.loop as h
 
     def boom(*a, **k):
-        raise RuntimeError("search service down")
+        raise RuntimeError("tool gateway down")
 
-    monkeypatch.setattr(h, "acall_tool", boom)
+    monkeypatch.setattr(h, "acall_tool", boom)  # 主循环本身出错（不是某个工具失败）
     out = ask(make_agent(), "500以内的耳机")
     errors = [e for e in out["trace"] if e.get("status") == "error"]
     assert errors and out["response"]

@@ -38,10 +38,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-LIBRARY = Path(__file__).resolve().parent / "skill_library"
 
-# 不属于任何 skill、随时可用的会话工具
-CORE_TOOLS = ("update_shopping_state", "load_skill")
+from agent_harness.skills import SkillLibrary, parse_skill_md  # noqa: F401  SKILL.md 的解析和加载是通用的
+
+SKILL_DIR = Path(__file__).resolve().parent / "skill_library"
+
+# 不属于任何 skill、随时可用的工具：更新购物状态、加载 skill、写待办
+CORE_TOOLS = ("update_shopping_state", "load_skill", "todo_write")
 
 
 @dataclass(frozen=True)
@@ -78,18 +81,6 @@ class SkillSpec:
         }
 
 
-def parse_skill_md(text: str) -> tuple[dict[str, str], str]:
-    """解析 SKILL.md：--- 包起来的 frontmatter（key: value）+ 正文。"""
-    if not text.startswith("---"):
-        raise ValueError("SKILL.md must start with frontmatter")
-    _, front, body = text.split("---", 2)
-    meta = {}
-    for line in front.strip().splitlines():
-        key, _, value = line.partition(":")
-        meta[key.strip()] = value.strip()
-    return meta, body.strip()
-
-
 # 代码部分：优先级（列表顺序）、规则策略的匹配条件、意图标记、中文标题
 _RULES: list[tuple[str, str, str, str, Callable[[SkillInput], bool]]] = [
     ("safety_guard", "安全拦截", "guard", "privacy.guard_reason(query) 命中", lambda x: x.guard_reason is not None),
@@ -105,29 +96,27 @@ _RULES: list[tuple[str, str, str, str, Callable[[SkillInput], bool]]] = [
 ]
 
 
-def load_skills(library: Path = LIBRARY) -> dict[str, SkillSpec]:
-    out = {}
+def load_skills(directory: Path = SKILL_DIR) -> tuple[SkillLibrary, dict[str, SkillSpec]]:
+    """加载一个版本的 skill 库。评测时可以指定别的目录，对比不同版本的 SKILL.md。"""
+    library = SkillLibrary(directory, order=[r[0] for r in _RULES])
+    specs = {}
     for name, title, intent, when, match in _RULES:
-        meta, body = parse_skill_md((library / name / "SKILL.md").read_text(encoding="utf-8"))
-        if meta.get("name") != name:
-            raise ValueError(f"{name}/SKILL.md declares name={meta.get('name')!r}")
-        tools = tuple(t.strip() for t in meta.get("allowed-tools", "").split(",") if t.strip())
-        out[name] = SkillSpec(name, title, meta["description"], tools, body, match, intent, when)
-    return out
+        sk = library[name]
+        specs[name] = SkillSpec(name, title, sk.description, sk.tools, sk.instructions, match, intent, when)
+    return library, specs
 
 
-SKILLS: dict[str, SkillSpec] = load_skills()
+LIBRARY, SKILLS = load_skills()
 
 
 def allowed_tools(skill: str | None) -> frozenset[str]:
-    """当前可用的工具：两个会话工具 + 已加载 skill 声明的工具。还没加载 skill 时只能先更新状态、加载 skill。"""
-    extra = SKILLS[skill].tools if skill in SKILLS else ()
-    return frozenset(CORE_TOOLS) | frozenset(extra)
+    """当前可用的工具：核心工具 + 已加载 skill 声明的工具。还没加载 skill 时只能更新状态、加载 skill、写待办。"""
+    return LIBRARY.allowed_tools(skill, CORE_TOOLS)
 
 
 def skill_catalog() -> str:
     """放进系统提示的 skill 列表：只有名字和描述（渐进加载的第一层）。"""
-    return "\n".join(f"- {s.name}：{s.description}" for s in SKILLS.values())
+    return LIBRARY.catalog()
 
 
 def select_skill(x: SkillInput) -> tuple[SkillSpec, str | None]:

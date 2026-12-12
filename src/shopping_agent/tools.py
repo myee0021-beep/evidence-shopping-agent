@@ -43,252 +43,39 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import json
-import time
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable, Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field
 
-from . import retrieval, tracing
+from agent_harness.skills import register_load_skill
+from agent_harness.todo import register_todo
+from agent_harness.tools import (  # noqa: F401  网关是所有领域共用的，这里转发，保持旧的导入路径
+    Tool, ToolCall, ToolHooks, ToolRegistry, ToolUnavailable, acall_tool, call_tool, gather_limited,
+    require_session, skill_allowlist_hook,
+)
+
+from . import retrieval
 from .catalog import Catalog
 from .config import Settings
 from .evidence import build_evidence, hard_violations
-from .recovery import ToolErrorKind, backoff_ms, should_retry
 
-
-class ToolUnavailable(Exception):
-    """下游暂时不可用（连接失败、限流、5xx）。可以重试。"""
-
-
-@dataclass(frozen=True)
-class ToolCall:
-    """传给钩子的一次调用。"""
-
-    name: str
-    args: dict[str, Any]
-    skill: str | None
-    node: str
-    idempotent: bool
-
-
-# PreToolUse（参考 Claude Code / pi 的 beforeToolCall）：
-#   返回 None 放行；返回 str 或 {"block": 原因} 拒绝；返回 {"args": 新参数} 改写参数后再校验一次。
-# 可以是普通函数或协程函数
-BeforeHook = Callable[[ToolCall], "str | dict | None | Awaitable[str | dict | None]"]
-# PostToolUse：返回一个 dict 就用它更新结果（比如替换 data / content）；返回 None 不改
-AfterHook = Callable[[ToolCall, dict], "dict | None | Awaitable[dict | None]"]
-
-
-def skill_allowlist_hook(call: ToolCall) -> str | None:
-    """内置钩子：当前 skill 没声明的 tool 不能调。白名单由主循环每一步放进 contextvars。"""
-    allowed = tracing.allowed_tools_var.get()
-    if allowed is not None and call.name not in allowed:
-        return f"tool {call.name} is not declared by skill {call.skill}"
-    return None
-
-
-@dataclass
-class ToolHooks:
-    before: list[BeforeHook] = field(default_factory=lambda: [skill_allowlist_hook])
-    after: list[AfterHook] = field(default_factory=list)
+# 购物 Agent 自己的工具注册表（通用 harness 里每个领域 Agent 各有一个）
+REGISTRY = ToolRegistry()
+TOOLS: dict[str, Tool] = REGISTRY.tools
+tool = REGISTRY.tool
 
 
 @dataclass
 class ToolContext:
+    """购物工具的上下文：网关要的 settings / registry / hooks，加上购物自己的商品库。"""
+
     catalog: Catalog
     settings: Settings
     hooks: ToolHooks = field(default_factory=ToolHooks)
     env: dict[str, Any] = field(default_factory=dict)  # 会话工具要用的服务：store、memory、ablate
-
-
-@dataclass
-class Tool:
-    name: str
-    description: str
-    args_model: type[BaseModel]
-    fn: Callable[[Any, ToolContext], Any]
-    idempotent: bool = True  # 只读 tool 可以安全重试；加购、下单这类写操作不能
-    downstream: str = ""
-    # 同步函数里有阻塞 I/O（比如老的同步 SDK）时设为 True，放到线程里跑。
-    # 注意：线程里的调用超时后无法取消，只是不再等它，所以下游客户端优先用异步的。
-    blocking: bool = False
-    # 一批调用里只要有一个 tool 是 sequential，整批就串行（参考 pi 的 executionMode）。
-    # 加购、下单这类有先后依赖或副作用的 tool 用 sequential
-    execution_mode: Literal["parallel", "sequential"] = "parallel"
-    to_content: Callable[[Any], str] | None = None  # data -> 给模型看的文本；不设就用截断的 JSON
-    group: str = "product_discovery"  # product_discovery | session
-
-    @property
-    def is_async(self) -> bool:
-        return inspect.iscoroutinefunction(self.fn)
-
-    def schema(self) -> dict[str, Any]:
-        """导出成 OpenAI 兼容的 function calling 格式。"""
-        return {
-            "type": "function",
-            "function": {
-                "name": self.name,
-                "description": self.description,
-                "parameters": self.args_model.model_json_schema(),
-            },
-        }
-
-
-TOOLS: dict[str, Tool] = {}
-
-
-def tool(name: str, description: str, args_model: type[BaseModel], downstream: str = "", **kw: Any):
-    def deco(fn):
-        TOOLS[name] = Tool(name, description, args_model, fn, downstream=downstream, **kw)
-        return fn
-
-    return deco
-
-
-def _classify(e: BaseException) -> ToolErrorKind:
-    if isinstance(e, (asyncio.TimeoutError, TimeoutError)):
-        return ToolErrorKind.TIMEOUT
-    if isinstance(e, (ConnectionError, ToolUnavailable)):
-        return ToolErrorKind.UNAVAILABLE
-    if isinstance(e, LookupError):  # KeyError / IndexError：要的东西不存在
-        return ToolErrorKind.NOT_FOUND
-    return ToolErrorKind.INTERNAL
-
-
-async def _invoke_once(t: Tool, args: BaseModel, ctx: ToolContext, timeout: float) -> Any:
-    if t.is_async:
-        return await asyncio.wait_for(t.fn(args, ctx), timeout)
-    if t.blocking:
-        return await asyncio.wait_for(asyncio.to_thread(t.fn, args, ctx), timeout)
-    return t.fn(args, ctx)  # 纯计算、微秒级，直接调用
-
-
-async def _maybe_await(x: Any) -> Any:
-    return await x if inspect.isawaitable(x) else x
-
-
-def _default_content(data: Any, limit: int = 400) -> str:
-    text = json.dumps(data, ensure_ascii=False, default=str)
-    return text if len(text) <= limit else text[: limit - 3] + "..."
-
-
-async def acall_tool(name: str, args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    start = time.perf_counter()
-    s = ctx.settings
-    attempts = 0
-    result: dict[str, Any]
-    parent = tracing.span_var.get()
-    span = tracing.new_span_id()
-    token = tracing.span_var.set(span)  # 只影响当前 Task；并行的兄弟调用各有各的 span
-    try:
-        await tracing.emit("tool_execution_start", tool=name, args=args, span=span, parent_span=parent)
-        t = TOOLS.get(name)
-        parsed = None
-        if t is None:
-            result = {"ok": False, "error": f"unknown tool: {name}", "error_kind": ToolErrorKind.UNKNOWN_TOOL}
-        else:
-            try:
-                parsed = t.args_model(**args)
-            except ValidationError as e:  # 参数错误重试也没用，直接返回
-                result = {
-                    "ok": False,
-                    "error": f"invalid args: {e.errors()[0]['msg']}",
-                    "error_kind": ToolErrorKind.INVALID_ARGS,
-                }
-        call = ToolCall(name, args, tracing.skill_var.get(), tracing.node_var.get(), t.idempotent if t else True)
-        if parsed is not None:
-            for hook in ctx.hooks.before:
-                try:
-                    verdict = await _maybe_await(hook(call))
-                except Exception as e:  # noqa: BLE001 - 钩子自己出错也不执行 tool
-                    verdict = f"PreToolUse hook failed: {type(e).__name__}: {e}"
-                if isinstance(verdict, dict) and "args" in verdict:
-                    try:  # 钩子改写了参数：重新校验，后面的钩子看到的是新参数
-                        parsed = t.args_model(**verdict["args"])
-                        args = verdict["args"]
-                        call = ToolCall(name, args, call.skill, call.node, call.idempotent)
-                        continue
-                    except ValidationError as e:
-                        verdict = f"PreToolUse hook produced invalid args: {e.errors()[0]['msg']}"
-                reason = verdict.get("block") if isinstance(verdict, dict) else verdict
-                if reason:
-                    parsed = None
-                    result = {"ok": False, "error": reason, "error_kind": ToolErrorKind.FORBIDDEN}
-                    break
-            if parsed is not None:
-                max_attempts = 1 + (s.tool_retries if t.idempotent else 0)
-                timeout = s.tool_timeout_ms / 1000
-                while True:
-                    attempts += 1
-                    try:
-                        data = await _invoke_once(t, parsed, ctx, timeout)
-                        result = {"ok": True, "data": data}
-                        break
-                    except Exception as e:  # noqa: BLE001 - 失败交给编排层处理
-                        kind = _classify(e)
-                        msg = f"timeout after {s.tool_timeout_ms}ms" if kind is ToolErrorKind.TIMEOUT else f"{type(e).__name__}: {e}"
-                        result = {"ok": False, "error": msg, "error_kind": kind}
-                        if not should_retry(kind, t.idempotent, attempts, max_attempts):
-                            break
-                        await asyncio.sleep(backoff_ms(attempts, s.tool_backoff_ms) / 1000)
-                for hook in ctx.hooks.after:
-                    patch = await _maybe_await(hook(call, dict(result)))
-                    if patch:
-                        result.update(patch)
-        if "error_kind" in result and isinstance(result["error_kind"], ToolErrorKind):
-            result["error_kind"] = result["error_kind"].value
-        if result["ok"]:
-            try:
-                result["content"] = (t.to_content or _default_content)(result["data"])
-            except Exception:  # noqa: BLE001 - 渲染给模型的文本失败不影响结果本身
-                result["content"] = _default_content(result["data"])
-        else:
-            result["content"] = f"[{result['error_kind']}] {result['error']}"  # pi：失败也作为 tool 结果交给模型
-        await tracing.emit(
-            "tool_execution_end", tool=name, span=span, ok=result["ok"], error_kind=result.get("error_kind"),
-            attempts=attempts, latency_ms=round((time.perf_counter() - start) * 1000, 2), content=result["content"],
-        )
-    finally:
-        tracing.span_var.reset(token)
-
-    result["latency_ms"] = round((time.perf_counter() - start) * 1000, 2)
-    result["attempts"] = attempts
-    result["event"] = {
-        **tracing.current(),
-        "type": "tool",
-        "tool": name,
-        "args": args,
-        "ok": result["ok"],
-        "error": result.get("error"),
-        "error_kind": result.get("error_kind"),
-        "attempts": attempts,
-        "latency_ms": result["latency_ms"],
-        "span": span,
-        "parent_span": parent,
-    }
-    return result
-
-
-def call_tool(name: str, args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    """同步入口：CLI、离线脚本用。"""
-    return tracing.run_sync(acall_tool(name, args, ctx))
-
-
-async def gather_limited(factories: list[Callable[[], Awaitable[Any]]], limit: int) -> list[Any]:
-    """并行执行，最多 limit 个同时在跑；返回值顺序和输入一致。
-
-    用信号量限流，是为了不把下游一次打满：候选很多时，一次并发几十个详情请求，
-    下游限流后大家一起超时、一起重试，反而更慢。
-    """
-    sem = asyncio.Semaphore(max(1, limit))
-
-    async def run(f: Callable[[], Awaitable[Any]]) -> Any:
-        async with sem:
-            return await f()
-
-    return await asyncio.gather(*(run(f) for f in factories))
+    registry: ToolRegistry = field(default_factory=lambda: REGISTRY)
 
 
 # ---------- 5 个 Product Discovery tool ----------
@@ -417,10 +204,7 @@ def compare_products(a: CompareArgs, ctx: ToolContext) -> dict[str, Any]:
 
 
 def _session() -> dict[str, Any]:
-    s = tracing.session_var.get()
-    if s is None:
-        raise RuntimeError("session tools must run inside the agent loop")
-    return s
+    return require_session()
 
 
 class UpdateStateArgs(BaseModel):
@@ -497,28 +281,10 @@ def _prefill_from_profile(s: dict[str, Any], constraints: dict[str, Any], ctx: T
     return apply_delta(constraints, d).constraints, [f"沿用你之前的偏好：不看{'、'.join(dislikes)}"]
 
 
-class LoadSkillArgs(BaseModel):
-    name: str = Field(description="skill 名，取值见系统提示里的 skill 列表")
-
-
-@tool(
-    "load_skill",
-    "加载一个 skill 的完整说明。加载后可用的工具切换成这个 skill 声明的那些",
-    LoadSkillArgs,
-    downstream="skills/*/SKILL.md",
-    group="session",
-    execution_mode="sequential",
-    to_content=lambda r: r["instructions"],
-)
-def load_skill(a: LoadSkillArgs, ctx: ToolContext) -> dict[str, Any]:
+def _on_skill_loaded(state: dict[str, Any], skill: Any) -> None:
     from .skills import SKILLS
 
-    if a.name not in SKILLS:
-        raise KeyError(f"unknown skill: {a.name}")
-    spec = SKILLS[a.name]
-    s = _session()
-    s["skill"], s["intent"] = spec.name, spec.intent
-    return {"name": spec.name, "allowed_tools": list(spec.tools), "instructions": spec.instructions}
+    state["intent"] = SKILLS[skill.name].intent
 
 
 class ShowArgs(BaseModel):
@@ -580,39 +346,22 @@ def show_products(a: ShowArgs, ctx: ToolContext) -> dict[str, Any]:
     return {"shown": shown, "rejected": rejected, "cards": cards, "route": route, "confidence": conf}
 
 
-# ---------- 文档生成 ----------
+# ---------- 核心工具（harness 提供）：load_skill、todo_write ----------
+
+
+def _register_core() -> None:
+    from .skills import LIBRARY
+
+    register_load_skill(REGISTRY, LIBRARY, on_load=_on_skill_loaded)
+    register_todo(REGISTRY)
+
+
+_register_core()
 
 
 def render_markdown() -> str:
-    """把注册表渲染成参数表，docs/tools.md 由它生成，保证文档和代码一致。"""
-    out = ["| tool | 参数 | 类型 | 必填 | 说明 |", "| --- | --- | --- | --- | --- |"]
-    for t in TOOLS.values():
-        schema = t.args_model.model_json_schema()
-        required = set(schema.get("required", []))
-        for i, (pname, prop) in enumerate(schema["properties"].items()):
-            typ = _type_of(prop)
-            extra = []
-            if "minimum" in prop:
-                extra.append(f"≥{prop['minimum']}")
-            if "maximum" in prop:
-                extra.append(f"≤{prop['maximum']}")
-            if "minItems" in prop:
-                extra.append(f"至少 {prop['minItems']} 个")
-            if "default" in prop and prop["default"] not in (None, [], {}):
-                extra.append(f"默认 {prop['default']}")
-            desc = prop.get("description", "") + (f"（{'，'.join(extra)}）" if extra else "")
-            name_cell = f"`{t.name}`" if i == 0 else ""
-            out.append(f"| {name_cell} | `{pname}` | {typ} | {'是' if pname in required else '否'} | {desc} |")
-    return "\n".join(out)
-
-
-def _type_of(prop: dict[str, Any]) -> str:
-    if "anyOf" in prop:
-        return " \\| ".join(_type_of(p) for p in prop["anyOf"])
-    t = prop.get("type", "any")
-    if t == "array":
-        return f"list[{_type_of(prop.get('items', {}))}]"
-    return {"string": "str", "integer": "int", "number": "float", "object": "dict", "null": "null"}.get(t, t)
+    """参数表，docs/tools.md 由它生成。"""
+    return REGISTRY.render_markdown()
 
 
 if __name__ == "__main__":

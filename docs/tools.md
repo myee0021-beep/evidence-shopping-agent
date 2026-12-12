@@ -40,8 +40,9 @@
 | `compare_products` | `product_ids` | list[str] | 是 | 要对比的商品 ID（至少 2 个） |
 | `update_shopping_state` | `ops` | list[dict] | 否 | 约束变化，每项 {op: set|unset|add|remove|reset, field, value}；field 取 category / budget_min / budget_max / brands_include / brands_exclude / features |
 |  | `source` | str | 否 | user：用户这句话说的；relative：由“更便宜的”这类相对说法推出来的（不进长期记忆）（默认 user） |
-| `load_skill` | `name` | str | 是 | skill 名，取值见系统提示里的 skill 列表 |
 | `show_products` | `product_ids` | list[str] | 是 | 要推荐给用户的商品 ID，按推荐顺序（至少 1 个） |
+| `load_skill` | `name` | str | 是 | skill 名，取值见系统提示里的 skill 列表 |
+| `todo_write` | `items` | list[any] | 是 | 完整的待办清单（每次传全量，覆盖旧的）（至少 1 个） |
 <!-- tools-table:end -->
 
 ## 返回值、下游、失败方式
